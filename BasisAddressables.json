@@ -1,0 +1,16 @@
+{
+  "entries": [
+    {
+      "path": "Samples/FaceTracking-ARKit-Simple.asset",
+      "address": "HVR.Basis.Comms.FaceTracking.DefaultARKitDefinitionFile",
+      "group": "Basis Foundation Assets",
+      "labels": []
+    },
+    {
+      "path": "Samples/FaceTracking-UnifiedExpressions-Simple.asset",
+      "address": "HVR.Basis.Comms.FaceTracking.DefaultUnifiedExpressionsDefinitionFile",
+      "group": "Basis Foundation Assets",
+      "labels": []
+    }
+  ]
+}
