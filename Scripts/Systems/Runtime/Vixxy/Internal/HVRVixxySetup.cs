@@ -73,6 +73,12 @@ namespace HVR.Vixxy
                 }
 #endif
             }
+#if HVR_VIXXY_IS_IN_BASIS
+            else
+            {
+                orchestrator.VariableStore = AcquisitionService.SceneInstance.VariableStore;
+            }
+#endif
             go.SetActive(true);
             return orchestrator;
         }

@@ -439,6 +439,7 @@ namespace HVR.Basis.Comms
 
     internal class HVRNetWriter
     {
+        private const int MaxBytes = 4096;
         private readonly bool _needsUshortAddresses;
         private byte[] _buffer;
         private int _offset;
@@ -446,7 +447,7 @@ namespace HVR.Basis.Comms
         public HVRNetWriter(bool needsUshortAddresses)
         {
             _needsUshortAddresses = needsUshortAddresses;
-            _buffer = new byte[4096];
+            _buffer = new byte[128];
             _offset = 0;
         }
 
@@ -459,9 +460,14 @@ namespace HVR.Basis.Comms
 
         private void EnsureCapacity(int additional)
         {
-            if (_offset + additional > _buffer.Length)
+            int needed = _offset + additional;
+            if (needed > MaxBytes)
             {
-                throw new Exception($"Attempted to write {additional} bytes but only {_buffer.Length - _offset} bytes remain in the buffer.");
+                throw new Exception($"Attempted to write {additional} bytes but only {MaxBytes - _offset} bytes remain in the buffer.");
+            }
+            if (needed > _buffer.Length)
+            {
+                Array.Resize(ref _buffer, Math.Min(MaxBytes, Math.Max(needed, _buffer.Length * 2)));
             }
         }
 
@@ -488,11 +494,10 @@ namespace HVR.Basis.Comms
 
         public void WriteString(string value)
         {
-            var bytes = Encoding.UTF8.GetBytes(value);
-            WriteUshort((ushort)bytes.Length);
-            EnsureCapacity(bytes.Length);
-            Buffer.BlockCopy(bytes, 0, _buffer, _offset, bytes.Length);
-            _offset += bytes.Length;
+            int length = Encoding.UTF8.GetByteCount(value);
+            WriteUshort((ushort)length);
+            EnsureCapacity(length);
+            _offset += Encoding.UTF8.GetBytes(value, 0, value.Length, _buffer, _offset);
         }
 
         public void WriteAddress(ushort networkId)
