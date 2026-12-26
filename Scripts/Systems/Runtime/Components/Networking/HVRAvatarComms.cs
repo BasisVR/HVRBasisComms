@@ -65,7 +65,9 @@ namespace HVR.Basis.Comms
             }
             if (avatar == null)
             {
-                throw new InvalidOperationException("Broke assumption: Avatar cannot be found.");
+                Debug.LogWarning("HVR Avatar Comms has no BasisAvatar above it; the avatar's root script is likely missing from this client.");
+                enabled = false;
+                return;
             }
 
             avatar.OnAvatarReady += OnAvatarReady;

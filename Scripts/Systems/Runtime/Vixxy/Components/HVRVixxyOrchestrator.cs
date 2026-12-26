@@ -420,7 +420,7 @@ namespace HVR.Vixxy
 
         public bool IsMeasurementAddress(int addressId)
         {
-            _measurementAddressIds ??= HVR_VixxyUtil.FindAllMeasurementAddresses(context.GetComponentsInChildren<HVRMeasure>(true).ToList())
+            _measurementAddressIds ??= HVR_VixxyUtil.FindAllMeasurementAddresses(Context().GetComponentsInChildren<HVRMeasure>(true).ToList())
                 .Select(HVRAddress.AddressToId)
                 .ToHashSet();
 
