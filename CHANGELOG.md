@@ -10,6 +10,11 @@ New additions:
   - Each choice of a toggled object or a property now has an opacity. When it is off, the control leaves that object or property to the other controls for that choice.
   - Toggles and properties which have a choice with the opacity off take precedence over those which don't. Otherwise, the control that comes first in the hierarchy takes precedence.
   - When no control applies, the object or property goes back to its original state.
+- Add Basis Mesh Regions: named regions of a renderer's mesh that Vixxy can hide and show at run time, in every Mesh LOD level.
+  - New component BasisMeshRegionSelector (with its baked BasisMeshRegionData asset), new Vixxy property variant MeshRegion (a bool: true is shown), new "Regions" tab in the property editor.
+  - A compute shader rewrites the mesh's own GPU index buffer once per frame, only when a region changed: triangles of a hidden region get the indices (0,0,0). Vertices, bones and blend shapes are not touched.
+  - A mesh that only one component uses is changed in place; when a second component uses the same mesh, each works on its own copy and the shared mesh is put back.
+  - Needs compute shaders (not available on WebGL). Any number of regions per mesh. The data is validated against the mesh before anything is written.
 - Add material swaps in Vixxy: a Material property named m_Materials.Array.data[N] replaces the material of slot N of a renderer.
 - Vixxy can now change the weight of Basis constraints, and the weight of each of their sources: a float property named weight, or sources.Array.data[N].weight for source N.
   - The names of these properties on the constraints of Unity (m_Weight and m_Sources.Array.data[N].weight) also work, as Basis replaces these constraints when an avatar loads.

@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
+using Basis.Scripts.BasisSdk.MeshRegions;
 using HVR.Basis.Comms;
 using HVR.Basis.Comms.HVRUtility;
 using Basis.Scripts.LayeredControl;
@@ -444,6 +445,7 @@ namespace HVR.Vixxy
 
             var affectsMaterialPropertyBlock = property.variant == HVRVixxyPropertyVariant.MaterialProperty;
             var affectsBlendShape = property.variant == HVRVixxyPropertyVariant.BlendShape;
+            var affectsMeshRegion = property.variant == HVRVixxyPropertyVariant.MeshRegion;
 
             // UGC: Detect misconfiguration oddities
             if (affectsMaterialPropertyBlock && !typeof(Renderer).IsAssignableFrom(foundType))
@@ -453,6 +455,15 @@ namespace HVR.Vixxy
             if (affectsBlendShape && foundType != typeof(SkinnedMeshRenderer))
             {
                 return HVRVixxyPropertyBakeResult.BlendShapeCanOnlyBeUsedOnSkinnedMeshRenderers;
+            }
+
+            if (affectsMeshRegion && foundType != typeof(BasisMeshRegionSelector))
+            {
+                return HVRVixxyPropertyBakeResult.MeshRegionCanOnlyBeUsedOnMeshRegionComponents;
+            }
+            if (affectsMeshRegion && property is not HVRVixxyPropertyBool)
+            {
+                return HVRVixxyPropertyBakeResult.MeshRegionCanOnlyBeUsedWithBoolType;
             }
 
             // The other names of a single step are fields and properties, which have their own list of what is permitted: see further below.
@@ -531,6 +542,23 @@ namespace HVR.Vixxy
                 if (foundComponents.Count == 0) return HVRVixxyPropertyBakeResult.NoSkinnedMeshRendererHasThisBlendShape;
 
                 property.KindMarker = HVRKindMarker.BlendShape;
+            }
+            else if (affectsMeshRegion)
+            {
+                // The region must exist on the component: the others take no part. The index is found once, here.
+                var indexOfComponent = new Dictionary<Component, int>();
+                foreach (var component in foundComponents)
+                {
+                    var regions = (BasisMeshRegionSelector)component;
+                    regions.EnsureState();
+                    var index = regions.IndexOfRegion(property.propertyName);
+                    if (index >= 0 && index < regions.regionVisible.Length) indexOfComponent[component] = index;
+                }
+                foundComponents.RemoveAll(component => !indexOfComponent.ContainsKey(component));
+                if (foundComponents.Count == 0) return HVRVixxyPropertyBakeResult.NoComponentHasThatMeshRegion;
+
+                property.MeshRegionIndexOfComponent = indexOfComponent;
+                property.KindMarker = HVRKindMarker.MeshRegionAccess;
             }
             else if (path != null)
             {
@@ -898,6 +926,17 @@ namespace HVR.Vixxy
 
         private static ControlledAccessor[] PathOf(HVRVixxyPropertyBase property, Component component)
         {
+            // A mesh region is one entry of the bool array of a BasisMeshRegionSelector component: regionVisible[index].
+            if (property.KindMarker == HVRKindMarker.MeshRegionAccess)
+            {
+                var index = property.MeshRegionIndexOfComponent[component];
+                return new[]
+                {
+                    new ControlledAccessor { type = ControlledAccessorType.Field, name = nameof(BasisMeshRegionSelector.regionVisible) },
+                    new ControlledAccessor { type = ControlledAccessorType.Index, index = index },
+                };
+            }
+
             // For material slots, BasisLayeredControl gives the renderer its own instance of the material, and puts back the shader properties
             // that other layers set inside that slot.
             if (property.KindMarker == HVRKindMarker.PathAccess) return property.Path.Steps;
@@ -1022,6 +1061,7 @@ namespace HVR.Vixxy
         BlendShape,
         FieldAccess,
         PropertyAccess,
+        MeshRegionAccess,
         PathAccess,
     }
 
@@ -1044,6 +1084,9 @@ namespace HVR.Vixxy
         NoFieldNorPropertyMatches,
         FieldAccessIsNotPermitted,
         PropertyAccessIsNotPermitted,
+        MeshRegionCanOnlyBeUsedOnMeshRegionComponents,
+        MeshRegionCanOnlyBeUsedWithBoolType,
+        NoComponentHasThatMeshRegion,
         PathIsNotParseable,
         PathDoesNotExist,
         PathCannotBeWritten,

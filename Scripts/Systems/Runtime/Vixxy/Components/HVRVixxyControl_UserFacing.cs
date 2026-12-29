@@ -349,6 +349,7 @@ namespace HVR.Vixxy
         [NonSerialized] internal List<Component> FoundComponents;
         [NonSerialized] internal HVRKindMarker KindMarker;
         [NonSerialized] internal FieldInfo FieldIfMarkedAsFieldAccess; // null if HVRKindMarker is not FieldAccess
+        [NonSerialized] internal Dictionary<Component, int> MeshRegionIndexOfComponent; // only relevant if HVRKindMarker is MeshRegionAccess
         [NonSerialized] internal HVRVixxyPropertyPath Path; // null if HVRKindMarker is not PathAccess
         [NonSerialized] internal PropertyInfo TPropertyIfMarkedAsTPropertyAccess; // null if HVRKindMarker is not PropertyAccess
         [NonSerialized] internal List<ControlLayer> Layers; // One per FoundComponents entry, same order; null until baked and registered
@@ -367,7 +368,9 @@ namespace HVR.Vixxy
     {
         Standard,
         MaterialProperty,
-        BlendShape
+        BlendShape,
+        /// A bool of a BasisMeshRegionSelector component: the visibility of one named region of a mesh. propertyName is the name of the region.
+        MeshRegion
     }
 
     interface IHVRVixxyProperty

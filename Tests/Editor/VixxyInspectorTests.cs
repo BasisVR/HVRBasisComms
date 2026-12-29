@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Linq;
 using Basis.Scripts.BasisSdk.Constraints;
+using Basis.Scripts.BasisSdk.MeshRegions;
 using Basis.Scripts.BasisSdk;
 using HVR.Vixxy;
 using HVR.Vixxy.Editor;
@@ -74,6 +75,77 @@ namespace HVR.Basis.Comms.Tests.Editor
             var count = element is Slider ? 1 : 0;
             foreach (var child in element.Children()) count += CountSliders(child);
             return count;
+        }
+
+        [Test]
+        public void MeshRegionProperty_TheInspectorBuildsWithIt()
+        {
+            _go = new GameObject("Target");
+            var regions = _go.AddComponent<BasisMeshRegionSelector>();
+            var data = ScriptableObject.CreateInstance<BasisMeshRegionData>();
+            data.regionNames = new[] { "Thighs" };
+            regions.data = data;
+            var control = NewControl("Hide thighs", _go, null, true);
+            control.subjects[0].properties.Clear();
+            control.subjects[0].properties.Add(new HVRVixxyPropertyBool
+            {
+                fullClassName = typeof(BasisMeshRegionSelector).FullName,
+                variant = HVRVixxyPropertyVariant.MeshRegion,
+                propertyName = "Thighs",
+                choices = new[] { true, false }
+            });
+
+            var previousFoldout = HVR.Vixxy.Editor.HVRVixxyControlEditor._changePropertiesFoldout;
+            HVR.Vixxy.Editor.HVRVixxyControlEditor._changePropertiesFoldout = true;
+            var root = Build(control, out var editor);
+            try
+            {
+                // The properties are only built once a subject is selected, which needs a click: this checks that building with a region property does not throw.
+                Assert.IsNotNull(root.Q<Foldout>() ?? (VisualElement)root);
+            }
+            finally
+            {
+                HVR.Vixxy.Editor.HVRVixxyControlEditor._changePropertiesFoldout = previousFoldout;
+                Object.DestroyImmediate(editor);
+                Object.DestroyImmediate(data);
+            }
+        }
+
+        [Test]
+        public void MeshRegionProperty_CanSampleItsValueFromTheScene()
+        {
+            _go = new GameObject("Target");
+            var regions = _go.AddComponent<BasisMeshRegionSelector>();
+            var data = ScriptableObject.CreateInstance<BasisMeshRegionData>();
+            data.regionNames = new[] { "Thighs", "Belly" };
+            regions.data = data;
+            regions.EnsureState();
+            regions.regionVisible[0] = true;
+            regions.regionVisible[1] = false;
+            var control = NewControl("Regions", _go, null, true);
+            control.subjects[0].properties.Clear();
+            foreach (var region in data.regionNames)
+            {
+                control.subjects[0].properties.Add(new HVRVixxyPropertyBool
+                {
+                    fullClassName = typeof(BasisMeshRegionSelector).FullName,
+                    variant = HVRVixxyPropertyVariant.MeshRegion,
+                    propertyName = region,
+                    choices = new[] { false, true }
+                });
+            }
+
+            try
+            {
+                Sample(control, 0, 0);
+                Sample(control, 1, 1);
+                CollectionAssert.AreEqual(new[] { true, true }, ((HVRVixxyPropertyBool)control.subjects[0].properties[0]).choices, "shown in the scene");
+                CollectionAssert.AreEqual(new[] { false, false }, ((HVRVixxyPropertyBool)control.subjects[0].properties[1]).choices, "hidden in the scene");
+            }
+            finally
+            {
+                Object.DestroyImmediate(data);
+            }
         }
 
         private BasisParentConstraint NewConstraint()
