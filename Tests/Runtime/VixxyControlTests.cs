@@ -641,6 +641,32 @@ namespace HVR.Basis.Comms.Tests
             Assert.AreEqual(first.Address, first.CalculateAddress(), "the address must be the same every time: it is saved and networked");
         }
 
+        [Test]
+        public void ControlsOnObjectsWithTheSameName_DoNotShareTheirValue()
+        {
+            var controls = new HVRVixxyControl[4];
+            for (var i = 0; i < 3; i++) controls[i] = NewControl("Same");
+            // Inside the second one
+            controls[3] = NewControl("Same");
+            controls[3].transform.SetParent(controls[1].transform, false);
+            foreach (var control in controls) Activate(control);
+
+            var addresses = new HashSet<string>();
+            foreach (var control in controls) Assert.IsTrue(addresses.Add(control.Address), control.Address);
+            Assert.AreEqual($"Root/Same@{HVR_VixxyUtil.SimpleSha1("Root/Same")}+0", controls[0].Address, "the first one keeps the address it had before the others were told apart");
+            StringAssert.StartsWith("Root/Same$1@", controls[1].Address);
+            StringAssert.StartsWith("Root/Same$2@", controls[2].Address);
+            StringAssert.StartsWith("Root/Same$1/Same@", controls[3].Address);
+
+            SetValue(controls[1], 1f);
+            for (var i = 0; i < 4; i++)
+            {
+                Tick(controls[i]);
+                Assert.AreEqual(i == 1 ? 1f : 0f, controls[i].ActuatedValue, $"control {i}");
+                Assert.AreEqual(controls[i].Address, controls[i].CalculateAddress());
+            }
+        }
+
         // ---------- menu item ----------
 
         [TestCase(HVRVixxyTitleSelection.UseObjectName, "Item", "")]
