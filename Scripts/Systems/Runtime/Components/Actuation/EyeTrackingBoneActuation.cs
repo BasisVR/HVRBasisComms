@@ -335,7 +335,8 @@ namespace HVR.Basis.Comms
             private bool _trackingActive;
             private bool _eyeTrackingActive;
             private bool _suppressStoreEcho;
-            private float _lastMirroredLid = -1f;
+            private float _lastLeftLid = -1f;
+            private float _lastRightLid = -1f;
 
             public EyeTracking_Wearer(EyeTrackingBoneActuation our)
             {
@@ -358,10 +359,11 @@ namespace HVR.Basis.Comms
                 }
                 BasisLocalEyeDriver.Override = applyGaze;
 
+                bool headsetLids = BasisEyeTrackingManager.Arbitration.OpennessFromHmd;
                 var localPlayer = BasisLocalPlayer.Instance;
                 if (localPlayer != null && localPlayer.FacialBlinkDriver != null)
                 {
-                    localPlayer.FacialBlinkDriver.SetOverride(data.HasOpenness);
+                    localPlayer.FacialBlinkDriver.SetOverride(data.HasOpenness && !headsetLids);
                 }
 
                 // HMD-won gaze never touches the variable store — only the OSC face-tracking
@@ -373,28 +375,42 @@ namespace HVR.Basis.Comms
                     SubmitHmdGazeToStore(data);
                 }
 
-                if (applyGaze && !data.HasOpenness)
+                if (headsetLids)
+                {
+                    // Closed eyes have no gaze, so the lids keep the tracking active for remote players.
+                    our._activityRelay?.NotifySourceSample(EyeLidLeftId);
+                    SubmitLidsToStore(OpenLid * data.LeftOpenness, OpenLid * data.RightOpenness);
+                }
+                else if (applyGaze && !data.HasOpenness)
                 {
                     MirrorBlinkToStore();
                 }
                 else
                 {
-                    _lastMirroredLid = -1f;
+                    _lastLeftLid = _lastRightLid = -1f;
                 }
             }
+
+            private const float OpenLid = 0.75f;
 
             private void MirrorBlinkToStore()
             {
                 var localPlayer = BasisLocalPlayer.Instance;
                 var blink = localPlayer != null ? localPlayer.FacialBlinkDriver : null;
-                float lid = 0.75f * (1f - Mathf.Clamp01(blink != null && blink.IsEnabled ? blink.CurrentWeight / 100f : 0f));
-                if (lid == _lastMirroredLid) return;
-                _lastMirroredLid = lid;
+                float lid = OpenLid * (1f - Mathf.Clamp01(blink != null && blink.IsEnabled ? blink.CurrentWeight / 100f : 0f));
+                SubmitLidsToStore(lid, lid);
+            }
+
+            private void SubmitLidsToStore(float left, float right)
+            {
+                if (left == _lastLeftLid && right == _lastRightLid) return;
+                _lastLeftLid = left;
+                _lastRightLid = right;
                 _suppressStoreEcho = true;
                 try
                 {
-                    our.comms.VariableStore.Submit(EyeLidLeftId, lid);
-                    our.comms.VariableStore.Submit(EyeLidRightId, lid);
+                    our.comms.VariableStore.Submit(EyeLidLeftId, left);
+                    our.comms.VariableStore.Submit(EyeLidRightId, right);
                 }
                 finally
                 {

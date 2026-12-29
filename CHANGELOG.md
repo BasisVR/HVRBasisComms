@@ -1,6 +1,11 @@
 Changelog
 =====
 
+## 1.0.2 - 2026-12-30
+
+Fixes:
+- When the headset itself reports how far each eye is open, both eyelids follow it separately, so winking works and closed eyes stay closed for other players.
+
 ## 1.0.1 - 2026-12-30
 
 Fixes:
