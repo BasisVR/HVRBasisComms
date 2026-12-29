@@ -1,4 +1,5 @@
 ﻿using Unity.Scripting.LifecycleManagement;
+using System.Collections.Generic;
 using System.Linq;
 using HVR.Basis.Comms;
 using HVR.Basis.Comms.Editor;
@@ -265,6 +266,17 @@ namespace HVR.Vixxy.Editor
         {
             var my = (HVRVixxyControl)target;
             return my.address.TryResolvePath(out var actualAddress) && HVRAddress.IsSystemAddressName(actualAddress);
+        }
+
+        /// The component which measures the value of this control, or null. Measured values are not networked: everyone measures them.
+        internal HVRMeasure MeasuredBy()
+        {
+            var my = (HVRVixxyControl)target;
+            if (!my.address.TryResolvePath(out var address)) return null;
+            var avatar = HVRCommsUtil.GetAvatar(my);
+            var root = avatar != null ? avatar.transform : my.transform.root;
+            return root.GetComponentsInChildren<HVRMeasure>(true)
+                .FirstOrDefault(measure => HVR_VixxyUtil.FindAllMeasurementAddresses(new List<HVRMeasure> { measure }).Contains(address));
         }
     }
 }

@@ -47,6 +47,7 @@ Modifications in existing HVR.Basis systems:
 Fixes:
 - Fix "Remember In This Tag" was saving a single value for all controls of a tag. The value is now saved per tag and address. Values saved by the previous behaviour are not restored.
 - Fix colors using Oklab interpolation were too dark, even when fully on one choice. They now match the colors picked in the choices.
+- Fix the inspector of Vixxy controls was offering networking options for the output of a HVR Measure, which is never networked.
 - Fix shader properties declared as Integer had no effect when changed by Vixxy. They are now changed like the other numbers, and rounded.
 
 ## 2025-05-21

@@ -7,6 +7,7 @@ using HVR.Vixxy;
 using HVR.Vixxy.Editor;
 using NUnit.Framework;
 using UnityEditor;
+using UnityEditor.UIElements;
 using UnityEngine;
 using UnityEngine.TestTools;
 using UnityEngine.UIElements;
@@ -571,6 +572,47 @@ namespace HVR.Basis.Comms.Tests.Editor
             var root = Build(menu, out var editor);
             Assert.Greater(CountElements(root), 5);
             Object.DestroyImmediate(editor);
+        }
+
+        [Test]
+        public void AControlDrivenByAMeasure_SaysSo_AndHasNoNetworkingOptions()
+        {
+            var avatar = new GameObject("Avatar");
+            HVRVixxyControlEditor editor = null;
+            try
+            {
+                var measure = new GameObject("Distance to hand").AddComponent<HVRMeasure>();
+                measure.transform.SetParent(avatar.transform);
+                measure.valueAddress = new HVRAddressSelectorToggle { isActive = true, address = new HVRAddressSelector { path = "Measured" } };
+                var control = new GameObject("Control").AddComponent<HVRVixxyControl>();
+                control.transform.SetParent(avatar.transform);
+                editor = (HVRVixxyControlEditor)UnityEditor.Editor.CreateEditor(control);
+
+                control.address.path = "Something else";
+                Assert.IsNull(LinkToMeasure(editor));
+                Assert.IsTrue(HasNetworkingOptions(editor));
+
+                control.address.path = "Measured";
+                StringAssert.Contains(measure.name, LinkToMeasure(editor).text);
+                Assert.IsFalse(HasNetworkingOptions(editor));
+
+                measure.valueAddress.isActive = false; // It does not give that value anymore
+                Assert.IsNull(LinkToMeasure(editor));
+                Assert.IsTrue(HasNetworkingOptions(editor));
+            }
+            finally
+            {
+                if (editor != null) Object.DestroyImmediate(editor);
+                Object.DestroyImmediate(avatar);
+            }
+        }
+
+        private static Button LinkToMeasure(HVRVixxyControlEditor editor) => new VLayoutSettings(editor).BuildSettings().Q<Button>(VLayoutSettings.MeasuredByName);
+
+        private static bool HasNetworkingOptions(HVRVixxyControlEditor editor)
+        {
+            editor.serializedObject.Update();
+            return new VLayoutSettings(editor).BuildAdvancedSettings().Query<PropertyField>().ToList().Exists(field => field.bindingPath == nameof(HVRVixxyControl.networked));
         }
     }
 }

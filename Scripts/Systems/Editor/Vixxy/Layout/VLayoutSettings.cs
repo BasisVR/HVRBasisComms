@@ -17,6 +17,7 @@ namespace HVR.Vixxy.Editor
         private readonly HVRVixxyControl my;
         private readonly SerializedObject serializedObject;
 
+        internal const string MeasuredByName = "measured-by";
         internal const string ComputedByName = "computed-by";
 
         private readonly HVRVixxyControlEditor _editor;
@@ -51,6 +52,15 @@ namespace HVR.Vixxy.Editor
                 root.Add(new PropertyField(serializedObject.FindProperty(nameof(HVRVixxyControl.transitionDuration)), HVRVixxyLocalizationPhrase.TransitionDurationLabel));
             }
             root.Add(VUI.Space());
+
+            var measuredBy = _editor.MeasuredBy();
+            if (measuredBy != null)
+            {
+                root.Add(VUI.Bold("The value of this control is measured."));
+                var link = VUI.Btn($"Measured by {measuredBy.name}", () => Selection.activeObject = measuredBy.gameObject, tooltip: "Everyone measures this value, so it is not networked.");
+                link.name = MeasuredByName;
+                root.Add(link);
+            }
 
             var computedBy = VAggregatorChecks.ComputedBy(my);
             if (computedBy != null)
@@ -342,14 +352,16 @@ namespace HVR.Vixxy.Editor
             root.Add(VUI.Bold(HVRVixxyLocalizationPhrase.ControlLabel));
             root.Add(VUI.AddressSelector(serializedObject, nameof(HVRVixxyControl.address)));
 
+            var isMeasured = _editor.MeasuredBy() != null;
             var isComputed = VAggregatorChecks.ComputedBy(my) != null;
-            if (isComputed || _editor.IsSystemAddress())
+            if (isMeasured || isComputed || _editor.IsSystemAddress())
             {
                 var toggle = new Toggle(serializedObject.FindProperty(nameof(HVRVixxyControl.networked)).displayName) { showMixedValue = true };
                 toggle.SetEnabled(false);
                 root.Add(toggle);
 
-                root.Add(VUI.Help(isComputed ? "Networking options are irrelevant for a calculated value: everyone computes it."
+                root.Add(VUI.Help(isMeasured ? "Networking options are irrelevant for a measurement: everyone measures it."
+                    : isComputed ? "Networking options are irrelevant for a calculated value: everyone computes it."
                     : "Networking options are irrelevant for this system address.", HelpBoxMessageType.Info));
             }
             else
