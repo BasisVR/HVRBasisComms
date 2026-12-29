@@ -422,6 +422,10 @@ namespace HVR.Basis.Comms
             {
                 _latestAbsoluteByAddress[address] = inRange;
             }
+            if (!enabled)
+            {
+                return; // Face tracking is switched off in the settings.
+            }
             foreach (var actuator in actuatorsForThisAddress)
             {
                 Actuate(actuator, inRange);
