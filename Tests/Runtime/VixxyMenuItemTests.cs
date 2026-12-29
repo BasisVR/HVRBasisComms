@@ -38,6 +38,42 @@ namespace HVR.Basis.Comms.Tests
         }
 
         [Test]
+        public void Tag_RemembersEachAddressSeparately()
+        {
+            var tag = Tag("Outfit");
+            var worn = NewAvatar();
+            worn.Item("Hat", HVRVixxyRememberScope.RememberInThisTag, tag).ApplyValue(0.25f);
+            worn.Item("Coat", HVRVixxyRememberScope.RememberInThisTag, tag).ApplyValue(0.75f);
+
+            var next = NewAvatar();
+            Assert.AreEqual(0.25f, Restored(next.Item("Hat", HVRVixxyRememberScope.RememberInThisTag, tag)));
+            Assert.AreEqual(0.75f, Restored(next.Item("Coat", HVRVixxyRememberScope.RememberInThisTag, tag)));
+            Assert.AreEqual(0f, Restored(next.Item("Shoes", HVRVixxyRememberScope.RememberInThisTag, tag)), "never changed");
+        }
+
+        [Test]
+        public void Tag_IsNotSharedWithAnotherTag_OrWithNoTag()
+        {
+            var worn = NewAvatar();
+            worn.Item("Hat", HVRVixxyRememberScope.RememberInThisTag, Tag("Outfit")).ApplyValue(1f);
+
+            var next = NewAvatar();
+            Assert.AreEqual(0f, Restored(next.Item("Hat", HVRVixxyRememberScope.RememberInThisTag, Tag("Other"))));
+            Assert.AreEqual(0f, Restored(next.Item("Hat", HVRVixxyRememberScope.RememberInThisTag, "")));
+            Assert.AreEqual(0f, Restored(next.Item("Hat", HVRVixxyRememberScope.RememberAcrossAvatars, "")));
+        }
+
+        [Test]
+        public void Tag_BackToTheDefault_IsForgotten()
+        {
+            var tag = Tag("Outfit");
+            var worn = NewAvatar().Item("Hat", HVRVixxyRememberScope.RememberInThisTag, tag);
+            worn.ApplyValue(1f);
+            worn.ApplyValue(0f);
+            Assert.IsFalse(HVRVixxyPersistentStore.TryGet($"tag:{tag}|{Address("Hat")}", out _));
+        }
+
+        [Test]
         public void AcrossAvatars_IsSharedByEveryAvatar()
         {
             NewAvatar().Item("Hat", HVRVixxyRememberScope.RememberAcrossAvatars, "").ApplyValue(0.5f);

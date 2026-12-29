@@ -100,7 +100,7 @@ namespace HVR.Vixxy
                     return HVRVixxyPersistentStore.TryResolveAvatarKeys(BasisLocalPlayer.CurrentAvatarUniqueID, contentGroupId, address, out key, out legacyKey);
                 case HVRVixxyRememberScope.RememberInThisTag:
                     if (string.IsNullOrEmpty(rememberTag)) return false;
-                    key = $"tag:{rememberTag}";
+                    key = $"tag:{rememberTag}|{address}";
                     return true;
                 case HVRVixxyRememberScope.RememberAcrossAvatars:
                     key = $"global:{address}";
