@@ -18,6 +18,12 @@ New additions:
 - Add material swaps in Vixxy: a Material property named m_Materials.Array.data[N] replaces the material of slot N of a renderer.
 - Vixxy can now change the weight of Basis constraints, and the weight of each of their sources: a float property named weight, or sources.Array.data[N].weight for source N.
   - The names of these properties on the constraints of Unity (m_Weight and m_Sources.Array.data[N].weight) also work, as Basis replaces these constraints when an avatar loads.
+- Add HVR Component Condition component.
+  - A Component Condition can momentarily override the value of the Vixxy controls on its GameObject, based on whether any or all of some components are enabled or disabled.
+  - A component is enabled when its GameObject is active in the hierarchy and its own enabled state, if it has one, is on. A Transform stands for its GameObject.
+  - Conditions are evaluated every frame after BasisLayeredControl applied the layers; chained conditions settle within the frame (5 to 9 passes at most).
+  - Works whatever the enabled state of the component or its GameObject.
+  - Allowed in avatar content policy.
 
 Modifications in existing HVR.Basis systems:
 - Material properties are no longer changed using a MaterialPropertyBlock. They are now changed on material instances that belong to the renderer.

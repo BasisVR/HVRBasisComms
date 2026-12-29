@@ -26,6 +26,9 @@ namespace HVR.Vixxy
         private readonly HashSet<IHVRVixxyAggregator> _aggregatorsToUpdateThisTick = new();
         private readonly HashSet<IHVRVixxyActuator> _actuatorsWithFiltersToCheckThisTick = new();
         private readonly HashSet<IHVRVixxyActuator> _actuatorsToUpdateThisTick = new();
+        // Kept apart from the above: conditions are evaluated even on the ticks that this orchestrator skips, and the actuators which
+        // wait for the next tick must keep waiting. PassAddressUpdated would not schedule them a second time.
+        private readonly HashSet<IHVRVixxyActuator> _actuatorsChangedByConditions = new();
         private bool _anythingNeedsUpdating;
 
         private readonly Dictionary<int, HashSet<IHVRVixxyAggregator>> _addressIdToAggregators = new();
@@ -35,6 +38,8 @@ namespace HVR.Vixxy
 
         private readonly HashSet<IHVRVixxyAggregator> _workAggregators = new();
         private readonly HashSet<int> _addressesPassedSinceLastSimulate = new();
+
+        private readonly HashSet<HVRComponentCondition> _componentConditions = new();
 
         private readonly List<HVRVixxyToBeNetworked> _toBeNetworked = new();
         private bool _needsReevaluateSystemAddresses;
@@ -241,19 +246,75 @@ namespace HVR.Vixxy
         }
 
         /// Runs the actuators that need it. They set their layers in BasisLayeredControl, which applies them right after this (see HVRCommsUpdateDriver).
-        public void Apply()
+        public void Apply() => ActuateAll(_actuatorsToUpdateThisTick);
+
+        private void ActuateAll(HashSet<IHVRVixxyActuator> actuators)
         {
             // TODO: It may be possible to do a reverse graph traversal, where we deny listening to addresses
             // or processing aggregators if there are no actuators that listen to that data in the first place.
-            if (_actuatorsToUpdateThisTick.Count > 0)
+            if (actuators.Count > 0)
             {
-                foreach (var actuator in _actuatorsToUpdateThisTick)
+                foreach (var actuator in actuators)
                 {
                     actuator.Actuate();
                 }
 
-                _actuatorsToUpdateThisTick.Clear();
+                actuators.Clear();
             }
+        }
+
+        /// Called when a component condition changed the value of an actuator: it runs at the end of EvaluateComponentConditions, or on the
+        /// next tick if it has filters.
+        public void PassActuatorChanged(IHVRVixxyActuator actuator)
+        {
+            if (actuator.HasFilters())
+            {
+                _actuatorsWithFiltersToCheckThisTick.Add(actuator);
+                _anythingNeedsUpdating = true;
+            }
+            else
+            {
+                _actuatorsChangedByConditions.Add(actuator);
+            }
+        }
+
+        /// A failing condition is logged once, not on every frame (see HVRCommsUpdateDriver).
+        [System.NonSerialized] internal bool componentConditionFailureLogged;
+
+        internal void RegisterComponentCondition(HVRComponentCondition componentCondition)
+        {
+            componentCondition.BuildPriorities();
+            _componentConditions.Add(componentCondition);
+            // A control that registers late still gets the current result.
+            componentCondition.ResetNotification();
+        }
+
+        internal void UnregisterComponentCondition(HVRComponentCondition componentCondition)
+        {
+            // Another control on the same GameObject may still listen to it.
+            if (componentCondition != null && componentCondition.HasListeners) return;
+            _componentConditions.Remove(componentCondition);
+        }
+
+        /// Evaluates the component conditions.
+        /// Must run after BasisLayeredControl applied the layers, as the conditions read the visibility of objects.
+        /// The controls whose value changes are actuated right away, unless they have filters (those continue on the next tick).
+        /// Returns true if any control was actuated: the caller then applies BasisLayeredControl again and calls this again.
+        internal bool EvaluateComponentConditions()
+        {
+            // Checked every frame, not only after this orchestrator actuated something: the watched objects can also be shown or hidden
+            // by another avatar's or the scene's controls, by a parent being toggled, or by any other script. Only changes are notified.
+            if (_componentConditions.Count == 0) return false;
+
+            foreach (var componentCondition in _componentConditions)
+            {
+                if (componentCondition == null) continue;
+                componentCondition.Evaluate();
+            }
+
+            if (_actuatorsChangedByConditions.Count == 0) return false;
+            ActuateAll(_actuatorsChangedByConditions);
+            return true;
         }
 
         public HVRActuatorRegistrationToken RegisterActuator(int addressId, IHVRVixxyActuator actuator, ImplicitAddressUpdated implicitAddressUpdatedFn)
