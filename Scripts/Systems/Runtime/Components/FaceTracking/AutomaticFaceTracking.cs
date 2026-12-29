@@ -272,10 +272,37 @@ namespace HVR.Basis.Comms
             if (file != null && file != _ueHandle && file != _arKitHandle) Destroy(file);
         }
 
+        private const string DefaultUnifiedExpressionsAddress = "HVR.Basis.Comms.FaceTracking.DefaultUnifiedExpressionsDefinitionFile";
+        private const string DefaultARKitAddress = "HVR.Basis.Comms.FaceTracking.DefaultARKitDefinitionFile";
+
         private static void LoadDefaultHandles()
         {
-            _ueHandle ??= Addressables.LoadAssetAsync<BlendshapeActuationDefinitionFile>("HVR.Basis.Comms.FaceTracking.DefaultUnifiedExpressionsDefinitionFile").WaitForCompletion();
-            _arKitHandle ??= Addressables.LoadAssetAsync<BlendshapeActuationDefinitionFile>("HVR.Basis.Comms.FaceTracking.DefaultARKitDefinitionFile").WaitForCompletion();
+            _ueHandle ??= Addressables.LoadAssetAsync<BlendshapeActuationDefinitionFile>(DefaultUnifiedExpressionsAddress).WaitForCompletion();
+            _arKitHandle ??= Addressables.LoadAssetAsync<BlendshapeActuationDefinitionFile>(DefaultARKitAddress).WaitForCompletion();
+        }
+
+        /// <summary>
+        /// WaitForCompletion finishes every load in flight, so the first avatar with a face would wait
+        /// for whatever content is arriving. Loaded ahead, it finds both files ready.
+        /// </summary>
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+        private static async void LoadDefaultHandlesAhead()
+        {
+#if !UNITY_SERVER
+            try
+            {
+                var unifiedExpressions = await Addressables.LoadAssetAsync<BlendshapeActuationDefinitionFile>(DefaultUnifiedExpressionsAddress).Task;
+                _ueHandle ??= unifiedExpressions;
+                var arKit = await Addressables.LoadAssetAsync<BlendshapeActuationDefinitionFile>(DefaultARKitAddress).Task;
+                _arKitHandle ??= arKit;
+            }
+            catch (Exception e)
+            {
+                Debug.LogException(e);
+            }
+#else
+            await System.Threading.Tasks.Task.CompletedTask;
+#endif
         }
 
         public BlendshapeActuationDefinitionFile[] ResolveFilesOrNull(SkinnedMeshRenderer[] smrs, out NamingConvention resolvedNamingConvention)

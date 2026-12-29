@@ -1,6 +1,11 @@
 Changelog
 =====
 
+## 1.0.1 - 2026-12-30
+
+Fixes:
+- The default face tracking definition files are loaded when the application starts. Before, the first avatar with a face loaded them and could freeze the application while other content was still loading.
+
 ## 1.0.0 - 2026-12-29
 
 *Authored by Haï~*
