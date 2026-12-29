@@ -208,7 +208,7 @@ namespace HVR.Basis.Comms
                 }
                 if (_addressIdToHolder.TryGetValue(addressId, out var holder))
                 {
-                    if (holder.variable.variableTypeCode == HVRVariableTypeCode.Float && !Mathf.Approximately((float)holder.currentValue, value))
+                    if (holder.variable.variableTypeCode == HVRVariableTypeCode.Float && !Mathf.Approximately(holder.currentValue, value))
                     {
                         if (global::Basis.Scripts.Networking.NetworkedAvatar.BasisAdditionalDataDebugCapture.Capture)
                         {
@@ -232,7 +232,7 @@ namespace HVR.Basis.Comms
                         }
 
                         holder.currentValue = value;
-                        if (Mathf.Abs((float)holder.lastTransmittedValue - value) > Mathf.Abs((float)holder.lastTransmittedValue - (float)holder.valueWithGreatestDeltaSinceLastTransmittedValue))
+                        if (Mathf.Abs(holder.lastTransmittedValue - value) > Mathf.Abs(holder.lastTransmittedValue - holder.valueWithGreatestDeltaSinceLastTransmittedValue))
                         {
                             holder.valueWithGreatestDeltaSinceLastTransmittedValue = value;
                         }
@@ -272,9 +272,10 @@ namespace HVR.Basis.Comms
                 if (addressIds.Count > 0)
                 {
                     var groupSize = 10;
-                    for (var i = 0; i < addressIds.Count; i += groupSize)
+                    var addressCount = addressIds.Count;
+                    for (var i = 0; i < addressCount; i += groupSize)
                     {
-                        var group = addressIds.Skip(i).Take(groupSize).ToList();
+                        var group = addressIds.GetRange(i, Mathf.Min(groupSize, addressCount - i));
                         var packet = BuildNewVariablesPacket(group);
                         _state.transmitter.NetworkMessageSend(packet, MainDeliveryMethod, whoAskedNullable);
                         if (PrintDebug)
@@ -295,7 +296,7 @@ namespace HVR.Basis.Comms
             }
 
             private readonly HashSet<int> L_addressIdsThatNeedToBeResentLater = new(); // is field due to PR guidelines
-            private readonly Dictionary<int, object> L_addressIdsToValueToTransmit = new(); // is field due to PR guidelines
+            private readonly Dictionary<int, float> L_addressIdsToValueToTransmit = new(); // is field due to PR guidelines
             private void DoTick(float deltaTimeSinceLastTick)
             {
                 if (global::Basis.Scripts.Networking.NetworkedAvatar.BasisAdditionalDataDebugCapture.Capture)
@@ -324,7 +325,7 @@ namespace HVR.Basis.Comms
                     holder.lastTransmittedValue = valueToBeTransmitted;
                     holder.valueWithGreatestDeltaSinceLastTransmittedValue = currentValue;
 
-                    if (holder.variable.variableTypeCode == HVRVariableTypeCode.Float && !Mathf.Approximately((float)currentValue, (float)valueToBeTransmitted))
+                    if (holder.variable.variableTypeCode == HVRVariableTypeCode.Float && !Mathf.Approximately(currentValue, valueToBeTransmitted))
                     {
                         // If the value with the greatest delta is not the current value, then we need to transmit the current value
                         // (which is now stored inside valueWithGreatestDeltaSinceLastTransmittedValue) next frame.
@@ -359,7 +360,7 @@ namespace HVR.Basis.Comms
                             }
                             else
                             {
-                                _highFrequencyBytes[index + HighFrequencyHeaderBytes] = EncodeFloat((float)holder.currentValue, holder.variable);
+                                _highFrequencyBytes[index + HighFrequencyHeaderBytes] = EncodeFloat(holder.currentValue, holder.variable);
                             }
                         }
 
@@ -371,7 +372,7 @@ namespace HVR.Basis.Comms
                 _addressIdsWithNewValue.UnionWith(L_addressIdsThatNeedToBeResentLater);
             }
 
-            private bool ContainsHighFrequency(Dictionary<int, object> addressIdsToValue)
+            private bool ContainsHighFrequency(Dictionary<int, float> addressIdsToValue)
             {
                 if (_highFrequencyLayout.AddressIds.Count == 0) return false;
 
@@ -394,7 +395,7 @@ namespace HVR.Basis.Comms
                 {
                     if (!_highFrequencyLayout.Contains(addressId))
                     {
-                        HVRLogging.Debug($"Upgrading address {HVRAddress.ResolveKnownAddressFromId(addressId)} to high frequency.");
+                        if (PrintDebug) HVRLogging.Debug($"Upgrading address {HVRAddress.ResolveKnownAddressFromId(addressId)} to high frequency.");
                         L_addressIdsToUpgradeInOrder.Add(addressId);
                     }
                 }
@@ -430,14 +431,14 @@ namespace HVR.Basis.Comms
                 }
             }
 
-            private readonly Dictionary<int, object> L_downgradedAddressIdsToValue = new(); // is field due to PR guidelines
+            private readonly Dictionary<int, float> L_downgradedAddressIdsToValue = new(); // is field due to PR guidelines
             /// Sends the current value of the downgraded variables reliably, so that every remote ends up with it.
             private void SubmitDowngradedValues(List<int> addressIds)
             {
                 L_downgradedAddressIdsToValue.Clear();
                 foreach (var addressId in addressIds)
                 {
-                    HVRLogging.Debug($"Downgrading address {HVRAddress.ResolveKnownAddressFromId(addressId)} to low frequency.");
+                    if (PrintDebug) HVRLogging.Debug($"Downgrading address {HVRAddress.ResolveKnownAddressFromId(addressId)} to low frequency.");
 
                     var holder = _addressIdToHolder[addressId];
                     holder.changesInWindow = 0;
@@ -466,19 +467,24 @@ namespace HVR.Basis.Comms
             {
                 if (PrintDebug) HVRLogging.ProtocolDebug("(BuildUpgradePacket) Building an UpgradeFloatToHighFrequency packet.");
 
+                var addressIds = _highFrequencyLayout.AddressIds;
+                var addressCount = addressIds.Count;
+                var items = new List<HVRPacket_UpgradeFloatToHighFrequency.Inner_Item>(addressCount);
+                for (var i = 0; i < addressCount; i++)
+                {
+                    var holder = _addressIdToHolder[addressIds[i]];
+                    items.Add(new HVRPacket_UpgradeFloatToHighFrequency.Inner_Item
+                    {
+                        networkId = holder.networkId,
+                        min = holder.variable.min,
+                        max = holder.variable.max,
+                    });
+                }
+
                 return new HVRPacket_UpgradeFloatToHighFrequency
                 {
                     layoutVersion = _highFrequencyLayout.Version,
-                    items = _highFrequencyLayout.AddressIds.Select(addressId =>
-                    {
-                        var holder = _addressIdToHolder[addressId];
-                        return new HVRPacket_UpgradeFloatToHighFrequency.Inner_Item
-                        {
-                            networkId = holder.networkId,
-                            min = holder.variable.min,
-                            max = holder.variable.max,
-                        };
-                    }).ToList()
+                    items = items
                 }.Serialize(_needsUshortAddresses);
             }
 
@@ -492,19 +498,27 @@ namespace HVR.Basis.Comms
             {
                 if (PrintDebug) HVRLogging.ProtocolDebug("(BuildDowngradePacket) Building a DowngradeFloatToLowFrequency packet.");
 
+                var addressIds = _highFrequencyLayout.PendingAddressIds;
+                var addressCount = addressIds.Count;
+                var networkIds = new List<ushort>(addressCount);
+                for (var i = 0; i < addressCount; i++) networkIds.Add(_addressIdToHolder[addressIds[i]].networkId);
+
                 return new HVRPacket_DowngradeFloatToLowFrequency
                 {
                     layoutVersion = _highFrequencyLayout.PendingVersion,
-                    networkIds = _highFrequencyLayout.PendingAddressIds.Select(addressId => _addressIdToHolder[addressId].networkId).ToList()
+                    networkIds = networkIds
                 }.Serialize(_needsUshortAddresses);
             }
 
+            private readonly HVRPacket_UpdatedVariables_Mixed L_mixedPacket = new(); // is field due to PR guidelines
+            private readonly HVRPacket_UpdatedVariables_ZeroesAndOnes L_zeroesAndOnesPacket = new(); // is field due to PR guidelines
+            private readonly HVRPacket_UpdatedVariables_ZeroesOrOnes L_zeroesOrOnesPacket = new(); // is field due to PR guidelines
             private readonly List<ushort> L_zeroesNetworkIds = new(); // is field due to PR guidelines
             private readonly List<ushort> L_onesNetworkIds = new(); // is field due to PR guidelines
             private readonly List<int> L_otherAddressIds = new(); // is field due to PR guidelines
             private readonly List<ushort> L_tempListSerializedImmediately = new List<ushort>(); // is field due to PR guidelines
             private readonly List<HVRPacket_UpdatedVariables_Mixed.Inner_UpdatedValue> L_tempOtherSerializedImmediately = new(); // is field due to PR guidelines
-            private byte[] BuildUpdatedVariablesPacketOrNull(Dictionary<int, object> addressIdsToValueToTransmit, float deltaTimeSinceLastTick)
+            private byte[] BuildUpdatedVariablesPacketOrNull(Dictionary<int, float> addressIdsToValueToTransmit, float deltaTimeSinceLastTick)
             {
                 var deltaLocalIntToSeconds = (int)(deltaTimeSinceLastTick / DeltaLocalIntToSeconds);
                 if (deltaLocalIntToSeconds > byte.MaxValue) deltaLocalIntToSeconds = byte.MaxValue;
@@ -525,20 +539,13 @@ namespace HVR.Basis.Comms
                     if (_highFrequencyLayout.Contains(addressId)) continue;
 
                     var networkId = _addressIdToHolder[addressId].networkId;
-                    if (value is float f)
+                    if (Mathf.Approximately(value, 0f))
                     {
-                        if (Mathf.Approximately(f, 0f))
-                        {
-                            L_zeroesNetworkIds.Add(networkId);
-                        }
-                        else if (Mathf.Approximately(f, 1f))
-                        {
-                            L_onesNetworkIds.Add(networkId);
-                        }
-                        else
-                        {
-                            L_otherAddressIds.Add(addressId);
-                        }
+                        L_zeroesNetworkIds.Add(networkId);
+                    }
+                    else if (Mathf.Approximately(value, 1f))
+                    {
+                        L_onesNetworkIds.Add(networkId);
                     }
                     else
                     {
@@ -559,7 +566,8 @@ namespace HVR.Basis.Comms
                     L_tempListSerializedImmediately.AddRange(L_zeroesNetworkIds);
                     L_tempListSerializedImmediately.AddRange(L_onesNetworkIds);
                     L_tempOtherSerializedImmediately.Clear();
-                    for (var i = 0; i < L_otherAddressIds.Count; i++)
+                    var otherCount = L_otherAddressIds.Count;
+                    for (var i = 0; i < otherCount; i++)
                     {
                         var addressId = L_otherAddressIds[i];
                         L_tempOtherSerializedImmediately.Add(new HVRPacket_UpdatedVariables_Mixed.Inner_UpdatedValue
@@ -568,13 +576,11 @@ namespace HVR.Basis.Comms
                             value = addressIdsToValueToTransmit[addressId]
                         });
                     }
-                    return new HVRPacket_UpdatedVariables_Mixed
-                    {
-                        timingSteps = timingSteps,
-                        numberOfZeroes = (ushort)L_zeroesNetworkIds.Count,
-                        networkIds = L_tempListSerializedImmediately,
-                        other = L_tempOtherSerializedImmediately
-                    }.Serialize(_needsUshortAddresses);
+                    L_mixedPacket.timingSteps = timingSteps;
+                    L_mixedPacket.numberOfZeroes = (ushort)L_zeroesNetworkIds.Count;
+                    L_mixedPacket.networkIds = L_tempListSerializedImmediately;
+                    L_mixedPacket.other = L_tempOtherSerializedImmediately;
+                    return L_mixedPacket.Serialize(_needsUshortAddresses);
                 }
 
                 if (L_zeroesNetworkIds.Count > 0 && L_onesNetworkIds.Count > 0)
@@ -584,23 +590,19 @@ namespace HVR.Basis.Comms
                     L_tempListSerializedImmediately.AddRange(L_onesNetworkIds);
 
                     if (PrintDebug) HVRLogging.ProtocolDebug("(BuildUpdatedVariablesPacket) Building a UpdatedVariables_ZeroesAndOnes packet.");
-                    return new HVRPacket_UpdatedVariables_ZeroesAndOnes
-                    {
-                        timingSteps = timingSteps,
-                        numberOfZeroes = (ushort)L_zeroesNetworkIds.Count,
-                        networkIds = L_tempListSerializedImmediately
-                    }.Serialize(_needsUshortAddresses);
+                    L_zeroesAndOnesPacket.timingSteps = timingSteps;
+                    L_zeroesAndOnesPacket.numberOfZeroes = (ushort)L_zeroesNetworkIds.Count;
+                    L_zeroesAndOnesPacket.networkIds = L_tempListSerializedImmediately;
+                    return L_zeroesAndOnesPacket.Serialize(_needsUshortAddresses);
                 }
 
                 if (PrintDebug) HVRLogging.ProtocolDebug($"(BuildUpdatedVariablesPacket) Building a {(L_zeroesNetworkIds.Count > 0 ? "UpdatedVariables_Zeroes" : "UpdatedVariables_Ones")} packet.");
                 L_tempListSerializedImmediately.Clear();
                 L_tempListSerializedImmediately.AddRange(L_zeroesNetworkIds.Count > 0 ? L_zeroesNetworkIds : L_onesNetworkIds);
-                return new HVRPacket_UpdatedVariables_ZeroesOrOnes
-                {
-                    timingSteps = timingSteps,
-                    packetType = L_zeroesNetworkIds.Count > 0 ? AvatarMessageProcessing.NewNet_WearerSubmitsUpdatedVariables_Zeroes : AvatarMessageProcessing.NewNet_WearerSubmitsUpdatedVariables_Ones,
-                    networkIds = L_tempListSerializedImmediately
-                }.Serialize(_needsUshortAddresses);
+                L_zeroesOrOnesPacket.timingSteps = timingSteps;
+                L_zeroesOrOnesPacket.packetType = L_zeroesNetworkIds.Count > 0 ? AvatarMessageProcessing.NewNet_WearerSubmitsUpdatedVariables_Zeroes : AvatarMessageProcessing.NewNet_WearerSubmitsUpdatedVariables_Ones;
+                L_zeroesOrOnesPacket.networkIds = L_tempListSerializedImmediately;
+                return L_zeroesOrOnesPacket.Serialize(_needsUshortAddresses);
             }
 
             private byte[] BuildNewVariablesPacket(List<int> newVariablesAddressIds)
@@ -609,13 +611,14 @@ namespace HVR.Basis.Comms
                 var zeroes = new List<HVRPacket_NewVariables.Inner_NewQuickVariable>();
                 var ones = new List<HVRPacket_NewVariables.Inner_NewQuickVariable>();
 
-                for (var i = 0; i < newVariablesAddressIds.Count; i++)
+                var newVariablesCount = newVariablesAddressIds.Count;
+                for (var i = 0; i < newVariablesCount; i++)
                 {
                     var holder = _addressIdToHolder[newVariablesAddressIds[i]];
                     var isFloat = holder.variable.variableTypeCode == HVRVariableTypeCode.Float;
                     if (isFloat
-                        && (Mathf.Approximately((float)holder.currentValue, 0f)
-                            || Mathf.Approximately((float)holder.currentValue, 1f)))
+                        && (Mathf.Approximately(holder.currentValue, 0f)
+                            || Mathf.Approximately(holder.currentValue, 1f)))
                     {
                         var quickVar = new HVRPacket_NewVariables.Inner_NewQuickVariable
                         {
@@ -623,7 +626,7 @@ namespace HVR.Basis.Comms
                             networkId = holder.networkId,
                             needsInterpolation = holder.variable.needsInterpolation,
                         };
-                        (Mathf.Approximately((float)holder.currentValue, 1f) ? ones : zeroes)
+                        (Mathf.Approximately(holder.currentValue, 1f) ? ones : zeroes)
                             .Add(quickVar);
                     }
                     else
@@ -651,9 +654,9 @@ namespace HVR.Basis.Comms
             {
                 public HVRVariable variable;
                 public ushort networkId;
-                public object currentValue;
-                public object lastTransmittedValue;
-                public object valueWithGreatestDeltaSinceLastTransmittedValue;
+                public float currentValue;
+                public float lastTransmittedValue;
+                public float valueWithGreatestDeltaSinceLastTransmittedValue;
                 public double windowStartTime;
                 public int changesInWindow;
                 public double lastChangeTime;
@@ -683,6 +686,10 @@ namespace HVR.Basis.Comms
             private readonly HVRInterpolator _highFrequencyInterpolator = new(true);
 
             private HVRInterpolationSnapshot _pendingLowFrequencySnapshot;
+            // Reused by every reliable value packet, which is fully handled before the next one is read.
+            private readonly HVRPacket_UpdatedVariables_ZeroesOrOnes _receivedZeroesOrOnes = new();
+            private readonly HVRPacket_UpdatedVariables_ZeroesAndOnes _receivedZeroesAndOnes = new();
+            private readonly HVRPacket_UpdatedVariables_Mixed _receivedMixed = new();
             private bool _needsUshortAddresses;
 
             public HVRVariableBehaviour_Remote(HVRVariableNetworking state)
@@ -809,7 +816,7 @@ namespace HVR.Basis.Comms
                 }
             }
 
-            private sealed class SubmitGate
+            private struct SubmitGate
             {
                 public float LastValue;
                 public float Epsilon;
@@ -825,6 +832,7 @@ namespace HVR.Basis.Comms
                     {
                         if (Mathf.Abs(value - gate.LastValue) <= gate.Epsilon) continue;
                         gate.LastValue = value;
+                        _submitGates[addressId] = gate;
                     }
                     else
                     {
@@ -879,7 +887,7 @@ namespace HVR.Basis.Comms
                     }
                     case AvatarMessageProcessing.NewNet_WearerSubmitsUpdatedVariables_Zeroes:
                     {
-                        if (!HVRPacket_UpdatedVariables_ZeroesOrOnes.TryDeserialize(_needsUshortAddresses, data, packetType, out var packet))
+                        if (!HVRPacket_UpdatedVariables_ZeroesOrOnes.TryDeserialize(_needsUshortAddresses, data, packetType, out var packet, _receivedZeroesOrOnes))
                         {
                             HVRLogging.ProtocolError("Failed to deserialize UpdatedVariables_Zeroes packet.");
                             return;
@@ -900,7 +908,7 @@ namespace HVR.Basis.Comms
                     }
                     case AvatarMessageProcessing.NewNet_WearerSubmitsUpdatedVariables_Ones:
                     {
-                        if (!HVRPacket_UpdatedVariables_ZeroesOrOnes.TryDeserialize(_needsUshortAddresses, data, packetType, out var packet))
+                        if (!HVRPacket_UpdatedVariables_ZeroesOrOnes.TryDeserialize(_needsUshortAddresses, data, packetType, out var packet, _receivedZeroesOrOnes))
                         {
                             HVRLogging.ProtocolError("Failed to deserialize UpdatedVariables_Ones packet.");
                             return;
@@ -921,14 +929,15 @@ namespace HVR.Basis.Comms
                     }
                     case AvatarMessageProcessing.NewNet_WearerSubmitsUpdatedVariables_ZeroesAndOnes:
                     {
-                        if (!HVRPacket_UpdatedVariables_ZeroesAndOnes.TryDeserialize(_needsUshortAddresses, data, out var packet))
+                        if (!HVRPacket_UpdatedVariables_ZeroesAndOnes.TryDeserialize(_needsUshortAddresses, data, out var packet, _receivedZeroesAndOnes))
                         {
                             HVRLogging.ProtocolError("Failed to deserialize UpdatedVariables_ZeroesAndOnes packet.");
                             return;
                         }
 
                         if (PrintDebug) HVRLogging.ProtocolDebug("(OnPacketReceived) Receiving UpdatedVariables_ZeroesAndOnes packet.");
-                        for (var index = 0; index < packet.networkIds.Count; index++)
+                        var networkIdCount = packet.networkIds.Count;
+                        for (var index = 0; index < networkIdCount; index++)
                         {
                             if (_networkIdToAddressId.TryGetValue(packet.networkIds[index], out var addressId))
                             {
@@ -944,14 +953,15 @@ namespace HVR.Basis.Comms
                     }
                     case AvatarMessageProcessing.NewNet_WearerSubmitsUpdatedVariables_Mixed:
                     {
-                        if (!HVRPacket_UpdatedVariables_Mixed.TryDeserialize(_needsUshortAddresses, data, out var packet))
+                        if (!HVRPacket_UpdatedVariables_Mixed.TryDeserialize(_needsUshortAddresses, data, out var packet, _receivedMixed))
                         {
                             HVRLogging.ProtocolError("Failed to deserialize UpdatedVariables_Mixed packet.");
                             return;
                         }
 
                         if (PrintDebug) HVRLogging.ProtocolDebug("(OnPacketReceived) Receiving UpdatedVariables_Mixed packet.");
-                        for (var index = 0; index < packet.networkIds.Count; index++)
+                        var networkIdCount = packet.networkIds.Count;
+                        for (var index = 0; index < networkIdCount; index++)
                         {
                             if (_networkIdToAddressId.TryGetValue(packet.networkIds[index], out var addressId))
                             {
@@ -965,10 +975,10 @@ namespace HVR.Basis.Comms
                         {
                             if (_networkIdToAddressId.TryGetValue(other.networkId, out var addressId))
                             {
-                                if (_addressIdToHolder[addressId].variable.variableTypeCode == HVRVariableTypeCode.Float && other.value is float f)
+                                if (_addressIdToHolder[addressId].variable.variableTypeCode == HVRVariableTypeCode.Float)
                                 {
-                                    _addressIdToHolder[addressId].currentValue = f;
-                                    WhenDataReceived(addressId, f);
+                                    _addressIdToHolder[addressId].currentValue = other.value;
+                                    WhenDataReceived(addressId, other.value);
                                 }
                             }
                         }
@@ -1005,7 +1015,8 @@ namespace HVR.Basis.Comms
                         var snapshot = _highFrequencyInterpolator.RentSnapshot();
                         snapshot.deltaTime = buffer[data.Offset + 2] * DeltaLocalIntToSeconds;
 
-                        for (var index = 0; index < layout.Length; index++)
+                        var layoutLength = layout.Length;
+                        for (var index = 0; index < layoutLength; index++)
                         {
                             var networkId = layout[index];
                             // An older layout may still contain a variable which has since been downgraded.
@@ -1050,7 +1061,10 @@ namespace HVR.Basis.Comms
                                 _submitGates.Remove(addressId);
                             }
                         }
-                        StoreLayout(packet.layoutVersion, packet.items.Select(item => item.networkId).ToArray());
+                        var itemCount = packet.items.Count;
+                        var layoutNetworkIds = new ushort[itemCount];
+                        for (var i = 0; i < itemCount; i++) layoutNetworkIds[i] = packet.items[i].networkId;
+                        StoreLayout(packet.layoutVersion, layoutNetworkIds);
 
                         break;
                     }
@@ -1096,11 +1110,11 @@ namespace HVR.Basis.Comms
                         {
                             addressId = addressId,
                             variableTypeCode = (HVRVariableTypeCode)variable.variableTypeCode,
-                            initialValue = (float)variable.initialValue,
+                            initialValue = variable.initialValue,
                             needsInterpolation = variable.needsInterpolation,
                         },
                         networkId = variable.networkId,
-                        currentValue = (float)variable.initialValue
+                        currentValue = variable.initialValue
                     };
 
                     _networkIdToAddressId[variable.networkId] = addressId;
@@ -1161,7 +1175,7 @@ namespace HVR.Basis.Comms
 
                 foreach (var newlyAddedAddress in newlyAddedAddresses)
                 {
-                    WhenDataReceived_BypassInterpolationTape(newlyAddedAddress, (float)_addressIdToHolder[newlyAddedAddress].currentValue);
+                    WhenDataReceived_BypassInterpolationTape(newlyAddedAddress, _addressIdToHolder[newlyAddedAddress].currentValue);
                 }
             }
 
@@ -1178,7 +1192,7 @@ namespace HVR.Basis.Comms
             {
                 public HVRVariable variable;
                 public ushort networkId;
-                public object currentValue;
+                public float currentValue;
             }
         }
     }

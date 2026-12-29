@@ -145,6 +145,7 @@ namespace HVR.Vixxy
             return false;
         }
 
+        private readonly HashSet<int> L_systemAddresses = new(); // is field due to PR guidelines
         internal void SimulateTick()
         {
             if (MayAggregatorUseHaveChanged()) PassAggregatorChanged();
@@ -154,7 +155,8 @@ namespace HVR.Vixxy
             UpdateAggregatorOrderAndUse(); // This may change which system addresses are needed
             if (_needsReevaluateSystemAddresses)
             {
-                var systemAddresses = new HashSet<int>();
+                var systemAddresses = L_systemAddresses;
+                systemAddresses.Clear();
                 foreach (var addressId in _addressIdToActuators.Keys)
                 {
                     if (HVRAddress.IsSystemAddressId(addressId)) systemAddresses.Add(addressId);
