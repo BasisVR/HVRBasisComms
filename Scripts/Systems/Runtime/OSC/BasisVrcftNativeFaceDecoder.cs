@@ -42,7 +42,7 @@ namespace HVR.Basis.Comms.OSC
         }
 
         private readonly Frame _frame = new Frame();
-        private readonly string[] _paths;
+        private readonly OscPathInfo[] _paths;
         private readonly Func<Frame, float>[] _evaluators;
         private readonly float[] _lastSent;
         private readonly bool[] _hasSent;
@@ -51,13 +51,13 @@ namespace HVR.Basis.Comms.OSC
 
         public BasisVrcftNativeFaceDecoder(IReadOnlyList<string> parameterNames)
         {
-            var paths = new List<string>(parameterNames.Count);
+            var paths = new List<OscPathInfo>(parameterNames.Count);
             var evaluators = new List<Func<Frame, float>>(parameterNames.Count);
             for (int i = 0; i < parameterNames.Count; i++)
             {
                 Func<Frame, float> evaluator = Resolve(parameterNames[i]);
                 if (evaluator == null) continue;
-                paths.Add(ParameterPrefix + parameterNames[i]);
+                paths.Add(new OscPathInfo(ParameterPrefix + parameterNames[i]));
                 evaluators.Add(evaluator);
             }
             _paths = paths.ToArray();
@@ -103,7 +103,10 @@ namespace HVR.Basis.Comms.OSC
                 if (_hasSent[i] && _lastSent[i] == value) continue;
                 _hasSent[i] = true;
                 _lastSent[i] = value;
-                output.Add(new SimpleOSC.OSCMessage { path = _paths[i], typeTag = "f", arguments = new object[] { value } });
+                var message = new SimpleOSC.OSCMessage { typeTag = "f" };
+                message.SetPath(_paths[i]);
+                message.SetSingleFloat(value);
+                output.Add(message);
             }
         }
 

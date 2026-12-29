@@ -43,13 +43,13 @@ namespace HVR.Basis.Comms
         private BasisVrcftNativeFaceDecoder _nativeFace;
         private float _lastNativeFaceTime = float.NegativeInfinity;
         private readonly BasisEyeLidPlausibility _eyeLids = new BasisEyeLidPlausibility();
-        private const string EyeLidLeftPath = FaceTrackingParameterPrefix + "EyeLidLeft", EyeLidRightPath = FaceTrackingParameterPrefix + "EyeLidRight", EyeLidPath = FaceTrackingParameterPrefix + "EyeLid";
         public static bool OscEyeLidsValid;
-        [NoAutoStaticsCleanup] private static readonly Predicate<SimpleOSC.OSCMessage> IsEyeLidParameter = m => m.path == EyeLidLeftPath || m.path == EyeLidRightPath || m.path == EyeLidPath;
+        [NoAutoStaticsCleanup] private static readonly Predicate<SimpleOSC.OSCMessage> IsEyeLidParameter = m => InfoOf(m).IsEyeLid;
         private const float NativeFacePrioritySeconds = 1f;
-        private const string FaceTrackingParameterPrefix = "/avatar/parameters/FT/v2/";
         [NoAutoStaticsCleanup] private static readonly Predicate<SimpleOSC.OSCMessage> IsFaceTrackingParameter =
-            m => m.path != null && m.path.StartsWith(FaceTrackingParameterPrefix, StringComparison.Ordinal);
+            m => InfoOf(m).IsFaceTracking;
+        /// The messages that were received all come with it.
+        private static OscPathInfo InfoOf(in SimpleOSC.OSCMessage message) => message.PathInfo ?? new OscPathInfo(message.path ?? string.Empty);
         private readonly object _queryLock = new object();
         private OsushiNode _oscQueryRoot;
         private readonly Dictionary<EntityId, SubscriptionSnapshot> _subscriptionSnapshots = new Dictionary<EntityId, SubscriptionSnapshot>();
@@ -191,16 +191,17 @@ namespace HVR.Basis.Comms
             for (int i = 0; i < count; i++)
             {
                 SimpleOSC.OSCMessage message = messages[i];
-                if (message.path == null || !message.path.StartsWith(FaceTrackingParameterPrefix, StringComparison.Ordinal)) continue;
-                if (!IsEyeLidParameter(message))
+                OscPathInfo info = InfoOf(message);
+                if (!info.IsFaceTracking) continue;
+                if (!info.IsEyeLid)
                 {
                     _eyeLids.FaceSample(now);
                     continue;
                 }
                 hasLid = true;
-                if (message.arguments != null && message.arguments.Length > 0 && message.arguments[0] is float lid)
+                if (message.TryGetFirstFloat(out float lid))
                 {
-                    _eyeLids.LidSample(now, message.path != EyeLidRightPath, message.path != EyeLidLeftPath, lid);
+                    _eyeLids.LidSample(now, info.IsLeftEyeLid, info.IsRightEyeLid, lid);
                 }
                 else
                 {

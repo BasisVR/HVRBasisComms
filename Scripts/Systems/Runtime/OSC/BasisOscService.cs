@@ -13,8 +13,32 @@ namespace HVR.Basis.Comms
     [AutoStaticsCleanup]
     public static partial class BasisOscService
     {
-        private const string AvatarParametersPrefix = "/avatar/parameters/";
+        /// Every message, whatever its path. While anything listens to this, every message has to be converted: to listen to some paths
+        /// only, use RegisterReceiver and UpdateSubscriptions instead.
         public static event Action<OscMessage> MessageReceived;
+
+        private static readonly Dictionary<string, Action<OscMessage>> PathListeners = new Dictionary<string, Action<OscMessage>>(StringComparer.Ordinal);
+
+        /// Like MessageReceived, for the messages of a single path.
+        internal static void ListenToPath(string path, Action<OscMessage> listener)
+        {
+            lock (ReceiverLock)
+            {
+                PathListeners.TryGetValue(path, out Action<OscMessage> existing);
+                PathListeners[path] = (existing - listener) + listener;
+                RebuildDispatcherState_NoLock();
+            }
+        }
+
+        /// Where the messages of one path go, for one state of the subscriptions.
+        internal sealed class PathRoute
+        {
+            public object State;
+            public Action<OscMessage> PathListener; // null if there is none
+            public Action<OscMessage>[] Handlers;
+            public Action<int, float>[] AddressHandlers;
+            public bool IsAvatarScaling;
+        }
 
         private sealed class ReceiverRegistration
         {
@@ -45,20 +69,23 @@ namespace HVR.Basis.Comms
                 new Dictionary<EntityId, Action<int, float>>(),
                 new Dictionary<string, EntityId[]>(StringComparer.Ordinal),
                 Array.Empty<PrefixRoute>(),
-                Array.Empty<EntityId>());
+                Array.Empty<EntityId>(),
+                new Dictionary<string, Action<OscMessage>>(StringComparer.Ordinal));
 
             public DispatcherState(
                 Dictionary<EntityId, Action<OscMessage>> handlers,
                 Dictionary<EntityId, Action<int, float>> addressHandlers,
                 Dictionary<string, EntityId[]> exactRoutes,
                 PrefixRoute[] prefixRoutes,
-                EntityId[] receiveAllRoutes)
+                EntityId[] receiveAllRoutes,
+                Dictionary<string, Action<OscMessage>> pathListeners)
             {
                 Handlers = handlers;
                 AddressHandlers = addressHandlers;
                 ExactRoutes = exactRoutes;
                 PrefixRoutes = prefixRoutes;
                 ReceiveAllRoutes = receiveAllRoutes;
+                PathListeners = pathListeners;
                 ResolvedPathCache = new ConcurrentDictionary<string, EntityId[]>(StringComparer.Ordinal);
             }
 
@@ -67,6 +94,7 @@ namespace HVR.Basis.Comms
             public readonly Dictionary<string, EntityId[]> ExactRoutes;
             public readonly PrefixRoute[] PrefixRoutes;
             public readonly EntityId[] ReceiveAllRoutes;
+            public readonly Dictionary<string, Action<OscMessage>> PathListeners;
             public readonly ConcurrentDictionary<string, EntityId[]> ResolvedPathCache;
 
             public bool HasRoutes =>
@@ -78,8 +106,6 @@ namespace HVR.Basis.Comms
         [NoAutoStaticsCleanup] private static readonly object ReceiverLock = new object();
         private static readonly Dictionary<EntityId, ReceiverRegistration> Receivers = new Dictionary<EntityId, ReceiverRegistration>();
         private static readonly ConcurrentDictionary<string, int> RawPathToAddressId = new ConcurrentDictionary<string, int>(StringComparer.Ordinal);
-        // Main-thread dispatch scratch buffer. Rebuilt with receiver capacity whenever subscriptions change.
-        private static EntityId[] _dispatchOwnerBuffer = Array.Empty<EntityId>();
 
         private static DispatcherState _dispatcherState = DispatcherState.Empty;
 
@@ -161,6 +187,7 @@ namespace HVR.Basis.Comms
             }
 
             MessageReceived?.Invoke(message);
+            if (Volatile.Read(ref _dispatcherState).PathListeners.TryGetValue(message.Path ?? string.Empty, out Action<OscMessage> pathListener)) pathListener(message);
             DispatchToSubscribers(message);
         }
 
@@ -184,7 +211,7 @@ namespace HVR.Basis.Comms
 
             DispatcherState snapshot = Volatile.Read(ref _dispatcherState);
             bool hasAddressConsumers = snapshot.AddressHandlers.Count > 0;
-            bool hasOscConsumers = snapshot.Handlers.Count > 0 || MessageReceived != null;
+            bool hasOscConsumers = snapshot.Handlers.Count > 0 || snapshot.PathListeners.Count > 0 || MessageReceived != null;
             if (!snapshot.HasRoutes && !hasAddressConsumers && !hasOscConsumers)
             {
                 return;
@@ -258,8 +285,6 @@ namespace HVR.Basis.Comms
 
         private static void RebuildDispatcherState_NoLock()
         {
-            EnsureDispatchOwnerBufferCapacity_NoLock(Math.Max(Receivers.Count, 4));
-
             Dictionary<EntityId, Action<OscMessage>> handlers = new Dictionary<EntityId, Action<OscMessage>>();
             Dictionary<EntityId, Action<int, float>> addressHandlers = new Dictionary<EntityId, Action<int, float>>();
             Dictionary<string, List<EntityId>> exactRouteLists = new Dictionary<string, List<EntityId>>(StringComparer.Ordinal);
@@ -310,17 +335,8 @@ namespace HVR.Basis.Comms
             }
 
             Array.Sort(prefixRoutes, ComparePrefixRoutes);
-            Volatile.Write(ref _dispatcherState, new DispatcherState(handlers, addressHandlers, exactRoutes, prefixRoutes, receiveAllOwners.ToArray()));
-        }
-
-        private static void EnsureDispatchOwnerBufferCapacity_NoLock(int requiredCapacity)
-        {
-            if (_dispatchOwnerBuffer.Length >= requiredCapacity)
-            {
-                return;
-            }
-
-            _dispatchOwnerBuffer = new EntityId[requiredCapacity];
+            Volatile.Write(ref _dispatcherState, new DispatcherState(handlers, addressHandlers, exactRoutes, prefixRoutes, receiveAllOwners.ToArray(),
+                new Dictionary<string, Action<OscMessage>>(PathListeners, StringComparer.Ordinal)));
         }
 
         private static int ComparePrefixRoutes(PrefixRoute left, PrefixRoute right)
@@ -505,58 +521,70 @@ namespace HVR.Basis.Comms
             for (int messageIndex = 0; messageIndex < messageCount; messageIndex++)
             {
                 SimpleOSC.OSCMessage rawMessage = messages[messageIndex];
-                int matchedOwnerCount = CollectMatchedOwners(snapshot, rawMessage.path ?? string.Empty, _dispatchOwnerBuffer);
-                bool hasMatchedOwners = matchedOwnerCount > 0;
-                bool hasGlobalListeners = MessageReceived != null;
-                if (!hasMatchedOwners && !hasGlobalListeners)
+                PathRoute route = RouteOf(snapshot, rawMessage);
+                bool hasGlobalListeners = MessageReceived != null || route.PathListener != null;
+                if (route.Handlers.Length == 0 && !hasGlobalListeners)
                 {
                     continue;
                 }
 
-                OscMessage convertedMessage = null;
-                if (hasGlobalListeners)
+                OscMessage convertedMessage;
+                try
                 {
-                    try
+                    convertedMessage = OscMessage.FromRaw(rawMessage);
+                    if (hasGlobalListeners)
                     {
-                        convertedMessage = OscMessage.FromRaw(rawMessage);
                         MessageReceived?.Invoke(convertedMessage);
-                    }
-                    catch (Exception e)
-                    {
-                        BasisDebug.LogWarning($"Failed to convert inbound OSC message {rawMessage.path} ({e.Message})", BasisDebug.LogTag.LocalNetwork);
-                        continue;
+                        route.PathListener?.Invoke(convertedMessage);
                     }
                 }
-
-                if (!hasMatchedOwners)
+                catch (Exception e)
                 {
+                    BasisDebug.LogWarning($"Failed to convert inbound OSC message {rawMessage.path} ({e.Message})", BasisDebug.LogTag.LocalNetwork);
                     continue;
                 }
 
-                for (int ownerIndex = 0; ownerIndex < matchedOwnerCount; ownerIndex++)
+                foreach (Action<OscMessage> handler in route.Handlers)
                 {
-                    EntityId ownerId = _dispatchOwnerBuffer[ownerIndex];
-                    if (!snapshot.Handlers.TryGetValue(ownerId, out Action<OscMessage> handler) || handler == null)
-                    {
-                        continue;
-                    }
-
-                    if (convertedMessage == null)
-                    {
-                        try
-                        {
-                            convertedMessage = OscMessage.FromRaw(rawMessage);
-                        }
-                        catch (Exception e)
-                        {
-                            BasisDebug.LogWarning($"Failed to convert inbound OSC message {rawMessage.path} ({e.Message})", BasisDebug.LogTag.LocalNetwork);
-                            break;
-                        }
-                    }
-
                     handler(convertedMessage);
                 }
             }
+        }
+
+        /// The route of the path of this message. It is kept with the path, for messages that come from the decoder.
+        private static PathRoute RouteOf(DispatcherState snapshot, in SimpleOSC.OSCMessage message)
+        {
+            OscPathInfo info = message.PathInfo;
+            if (info == null) return MakeRoute(snapshot, message.path ?? string.Empty);
+            if (info.Route == null || !ReferenceEquals(info.Route.State, snapshot)) info.Route = MakeRoute(snapshot, info.Path);
+            return info.Route;
+        }
+
+        private static PathRoute MakeRoute(DispatcherState snapshot, string path)
+        {
+            List<Action<OscMessage>> handlers = null;
+            List<Action<int, float>> addressHandlers = null;
+            foreach (EntityId ownerId in ResolveOwners(snapshot, path))
+            {
+                if (snapshot.Handlers.TryGetValue(ownerId, out Action<OscMessage> handler) && handler != null)
+                {
+                    (handlers ??= new List<Action<OscMessage>>()).Add(handler);
+                }
+                if (snapshot.AddressHandlers.TryGetValue(ownerId, out Action<int, float> addressHandler) && addressHandler != null)
+                {
+                    (addressHandlers ??= new List<Action<int, float>>()).Add(addressHandler);
+                }
+            }
+
+            snapshot.PathListeners.TryGetValue(path, out Action<OscMessage> pathListener);
+            return new PathRoute
+            {
+                State = snapshot,
+                PathListener = pathListener,
+                Handlers = handlers?.ToArray() ?? Array.Empty<Action<OscMessage>>(),
+                AddressHandlers = addressHandlers?.ToArray() ?? Array.Empty<Action<int, float>>(),
+                IsAvatarScaling = BasisOscAvatarScaling.IsAvatarScalingAddress(path),
+            };
         }
 
         private static void DeliverMessage(DispatcherState currentState, OscMessage message, EntityId[] matchedOwners)
@@ -582,104 +610,27 @@ namespace HVR.Basis.Comms
             for (int messageIndex = 0; messageIndex < messageCount; messageIndex++)
             {
                 SimpleOSC.OSCMessage rawMessage = messages[messageIndex];
-                int matchedOwnerCount = CollectMatchedOwners(snapshot, rawMessage.path ?? string.Empty, _dispatchOwnerBuffer);
-                if (matchedOwnerCount == 0)
+                PathRoute route = RouteOf(snapshot, rawMessage);
+                // The avatar scaling addresses are not values of the avatar.
+                if (route.AddressHandlers.Length == 0 || route.IsAvatarScaling || !rawMessage.TryGetFirstFloat(out float value))
                 {
                     continue;
                 }
 
-                if (!TryResolveAddressValue(rawMessage, out int addressId, out float value))
+                int addressId = AddressIdOf(rawMessage);
+                foreach (Action<int, float> addressHandler in route.AddressHandlers)
                 {
-                    continue;
-                }
-
-                for (int ownerIndex = 0; ownerIndex < matchedOwnerCount; ownerIndex++)
-                {
-                    EntityId ownerId = _dispatchOwnerBuffer[ownerIndex];
-                    if (snapshot.AddressHandlers.TryGetValue(ownerId, out Action<int, float> addressHandler) && addressHandler != null)
-                    {
-                        addressHandler(addressId, value);
-                    }
+                    addressHandler(addressId, value);
                 }
             }
         }
 
-        private static int CollectMatchedOwners(DispatcherState snapshot, string path, EntityId[] ownerBuffer)
+        private static int AddressIdOf(in SimpleOSC.OSCMessage message)
         {
-            if (snapshot == null || !snapshot.HasRoutes || ownerBuffer == null || ownerBuffer.Length == 0)
-            {
-                return 0;
-            }
-
-            int ownerCount = 0;
-            AddMatchedOwnersNoAlloc(ownerBuffer, ref ownerCount, snapshot.ReceiveAllRoutes);
-
-            if (snapshot.ExactRoutes.TryGetValue(path, out EntityId[] exactOwners))
-            {
-                AddMatchedOwnersNoAlloc(ownerBuffer, ref ownerCount, exactOwners);
-            }
-
-            PrefixRoute[] prefixRoutes = snapshot.PrefixRoutes;
-            int prefixRouteCount = prefixRoutes.Length;
-            for (int i = 0; i < prefixRouteCount; i++)
-            {
-                PrefixRoute route = prefixRoutes[i];
-                if (path.StartsWith(route.Prefix, StringComparison.Ordinal))
-                {
-                    AddMatchedOwnersNoAlloc(ownerBuffer, ref ownerCount, route.OwnerIds);
-                }
-            }
-
-            return ownerCount;
-        }
-
-        private static void AddMatchedOwnersNoAlloc(EntityId[] ownerBuffer, ref int ownerCount, EntityId[] owners)
-        {
-            if (owners == null || owners.Length == 0)
-            {
-                return;
-            }
-
-            int sourceOwnerCount = owners.Length;
-            for (int sourceIndex = 0; sourceIndex < sourceOwnerCount; sourceIndex++)
-            {
-                EntityId ownerId = owners[sourceIndex];
-                bool alreadyAdded = false;
-                for (int existingIndex = 0; existingIndex < ownerCount; existingIndex++)
-                {
-                    if (ownerBuffer[existingIndex].Equals(ownerId))
-                    {
-                        alreadyAdded = true;
-                        break;
-                    }
-                }
-
-                if (!alreadyAdded)
-                {
-                    ownerBuffer[ownerCount++] = ownerId;
-                }
-            }
-        }
-
-        private static bool TryResolveAddressValue(SimpleOSC.OSCMessage message, out int addressId, out float value)
-        {
-            addressId = 0;
-            value = 0f;
-
-            if (BasisOscAvatarScaling.IsAvatarScalingAddress(message.path ?? string.Empty))
-            {
-                return false;
-            }
-
-            object[] arguments = message.arguments;
-            if (arguments == null || arguments.Length == 0 || !(arguments[0] is float floatValue))
-            {
-                return false;
-            }
-
-            addressId = ResolveAddressId(message.path ?? string.Empty);
-            value = floatValue;
-            return true;
+            OscPathInfo info = message.PathInfo;
+            if (info == null) return ResolveAddressId(message.path ?? string.Empty);
+            if (info.AddressId == 0) info.AddressId = HVRAddress.AddressToId(info.NormalizedPath);
+            return info.AddressId;
         }
 
         private static int ResolveAddressId(string rawPath)
@@ -689,11 +640,7 @@ namespace HVR.Basis.Comms
                 return addressId;
             }
 
-            string normalizedPath = rawPath.StartsWith(AvatarParametersPrefix, StringComparison.Ordinal)
-                ? rawPath.Substring(AvatarParametersPrefix.Length)
-                : rawPath;
-
-            addressId = HVRAddress.AddressToId(normalizedPath);
+            addressId = HVRAddress.AddressToId(OscPathInfo.Normalize(rawPath));
             RawPathToAddressId.TryAdd(rawPath, addressId);
             return addressId;
         }

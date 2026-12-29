@@ -129,7 +129,55 @@ public partial class SimpleOSC
 		public string path;
 		public TimeTag time;
 		public string typeTag;
-		public object[] arguments;
+
+		// A message with a single float or bool (nearly all of them) keeps it here: the array is only made for who asks for it.
+		private enum SingleArgument : byte { None, Float, True, False }
+		private SingleArgument _single;
+		private float _singleFloat;
+		private object[] _arguments;
+		public object[] arguments {
+			readonly get {
+				switch (_single) {
+					case SingleArgument.Float: return new object[] { _singleFloat };
+					case SingleArgument.True: return new object[] { true };
+					case SingleArgument.False: return new object[] { false };
+					default: return _arguments;
+				}
+			}
+			set {
+				_single = SingleArgument.None;
+				_arguments = value;
+			}
+		}
+		internal void SetSingleFloat(float value) {
+			_single = SingleArgument.Float;
+			_singleFloat = value;
+		}
+		internal void SetSingleBool(bool value) {
+			_single = value ? SingleArgument.True : SingleArgument.False;
+		}
+		/// The first argument, if it is a float. Does not allocate.
+		internal readonly bool TryGetFirstFloat(out float value) {
+			if (_single == SingleArgument.Float) {
+				value = _singleFloat;
+				return true;
+			}
+			if (_single == SingleArgument.None && _arguments != null && _arguments.Length > 0 && _arguments[0] is float first) {
+				value = first;
+				return true;
+			}
+			value = 0f;
+			return false;
+		}
+
+		// What is known about the path (see OscPathInfo); null if the message was not made by a decoder that keeps them.
+		private OscPathInfo _pathInfo;
+		internal readonly OscPathInfo PathInfo => _pathInfo != null && ReferenceEquals(_pathInfo.Path, path) ? _pathInfo : null;
+		internal void SetPath(OscPathInfo info) {
+			_pathInfo = info;
+			path = info.Path;
+		}
+
 		public override string ToString() {
 			System.Text.StringBuilder ret = new System.Text.StringBuilder();
 			ret.Append("<OSCMessage ");
@@ -643,6 +691,8 @@ public partial class SimpleOSC
 		public int udp_port;
 		public uint bundleCounter; // just so callers know if it came from a bundle.
 		public ConcurrentQueue<OSCMessage> receivedMessageQueue = new ConcurrentQueue<OSCMessage>();
+		private readonly OscDecoder decoder = new OscDecoder();
+		private readonly byte[] receiveBuffer = new byte[65536];
 
 		public IPEndPoint Open(int udp_port) {
 			udpServer = new UdpClient(udp_port);
@@ -657,15 +707,16 @@ public partial class SimpleOSC
 		}
 
 		public void mythread(){
+			// Given back on every call: the socket makes another one only when the sender changes (depending on the runtime).
+			EndPoint incomingIP = new IPEndPoint(IPAddress.Any, 0);
 			while (!shutdown) {
-				var incomingIP = new IPEndPoint(IPAddress.Any, 0);
 				try {
-					var data = udpServer.Receive(ref incomingIP);
+					int length = udpServer.Client.ReceiveFrom(receiveBuffer, 0, receiveBuffer.Length, SocketFlags.None, ref incomingIP);
 					try {
 						if (bundleCounter == 0) {
 							bundleCounter += 1;
 						}
-						DecodeOSCInto(receivedMessageQueue, data, 0, data.Length, incomingIP, bundleCounter);
+						decoder.Decode(receivedMessageQueue, receiveBuffer, length, (IPEndPoint)incomingIP, bundleCounter);
 						bundleCounter += 1;
 					} catch (Exception e) {
 						CryWolf(e.ToString());

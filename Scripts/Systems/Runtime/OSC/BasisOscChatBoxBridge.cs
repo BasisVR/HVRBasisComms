@@ -27,7 +27,7 @@ namespace HVR.Basis.Comms
             }
 
             BasisOscService.EnsureInitialized();
-            BasisOscService.MessageReceived += OnOscMessageReceived;
+            BasisOscService.ListenToPath(ChatboxInputPath, OnOscMessageReceived);
             _subscribed = true;
         }
 

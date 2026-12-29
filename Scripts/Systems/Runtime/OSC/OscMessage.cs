@@ -5,8 +5,6 @@ namespace HVR.Basis.Comms.OSC
 {
     public sealed class OscMessage
     {
-        private const string AvatarParametersPrefix = "/avatar/parameters/";
-
         public string Path { get; private set; }
         public string NormalizedPath { get; private set; }
         public string TypeTag { get; private set; }
@@ -21,9 +19,7 @@ namespace HVR.Basis.Comms.OSC
         public static OscMessage FromRaw(SimpleOSC.OSCMessage message)
         {
             string path = message.path ?? string.Empty;
-            string normalizedPath = path.StartsWith(AvatarParametersPrefix, StringComparison.Ordinal)
-                ? path.Substring(AvatarParametersPrefix.Length)
-                : path;
+            string normalizedPath = message.PathInfo?.NormalizedPath ?? OscPathInfo.Normalize(path);
 
             return new OscMessage
             {
