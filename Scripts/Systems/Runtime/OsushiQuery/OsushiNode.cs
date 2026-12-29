@@ -1,8 +1,10 @@
 ﻿using Unity.Scripting.LifecycleManagement;
 using System.Collections.Generic;
+using Newtonsoft.Json;
 
 namespace HVR.Osushi
 {
+    [JsonObject(ItemNullValueHandling = NullValueHandling.Ignore)]
     internal class OsushiNode
     {
         public string DESCRIPTION;

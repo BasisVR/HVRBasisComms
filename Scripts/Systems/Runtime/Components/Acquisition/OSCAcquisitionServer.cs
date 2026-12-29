@@ -331,7 +331,7 @@ namespace HVR.Basis.Comms
                 EnsureOscQueryRoot();
                 OsushiNode leaf = EnsureQueryNode(normalizedAddress);
                 leaf.ACCESS = PublishAccess;
-                leaf.TYPE = typeTag;
+                leaf.TYPE = typeTag.Substring(1); // Unlike in a message, there is no comma
                 leaf.VALUE = BuildQueryValues(values);
             }
 
