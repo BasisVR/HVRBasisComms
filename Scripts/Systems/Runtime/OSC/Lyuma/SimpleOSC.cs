@@ -444,6 +444,8 @@ public partial class SimpleOSC
 			offset += 16;
 			while (offset < length) {
 				int msglen = IPAddress.NetworkToHostOrder(BitConverter.ToInt32(data, offset));
+				// With a negative length, the same elements would be decoded again and again.
+				if (msglen <= 0) throw new FormatException("OSC bundle element with length " + msglen);
 				offset += 4;
 				DecodeOSCInto(outQueue, data, offset, msglen, senderIp, bundleId, bundleTimetag, bundleId);
 				offset += msglen;
