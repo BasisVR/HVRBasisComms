@@ -259,6 +259,8 @@ public partial class SimpleOSC
 			case 'b':
 				int len = IPAddress.NetworkToHostOrder(BitConverter.ToInt32(data, offset));
 				offset += 4;
+				// Before making the array: the packet can say anything, such as 2 GB.
+				if (len < 0 || len > data.Length - offset) throw new FormatException("OSC blob with length " + len + " at offset " + offset);
 				tmp = new byte[len];
 				Array.Copy(data, offset, tmp, 0, len);
 				offset += len;

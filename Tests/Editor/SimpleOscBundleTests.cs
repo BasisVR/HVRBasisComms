@@ -37,5 +37,29 @@ namespace HVR.Basis.Comms.Tests
             Assert.IsInstanceOf<FormatException>(thrown);
             Assert.IsEmpty(queue);
         }
+
+        /// It has to be refused before making room for it, which is a FormatException. Making the array first throws something else.
+        [TestCase(5)]
+        [TestCase(int.MaxValue)]
+        [TestCase(-1)]
+        [TestCase(int.MinValue)]
+        public void ABlobLargerThanThePacket_IsRefusedWithoutMakingRoomForIt(int length)
+        {
+            var packet = new byte[] { (byte)'/', (byte)'a', 0, 0, (byte)',', (byte)'b', 0, 0, 0, 0, 0, 0, 1, 2, 3, 4 };
+            System.BitConverter.GetBytes(System.Net.IPAddress.HostToNetworkOrder(length)).CopyTo(packet, 8);
+            var received = new System.Collections.Concurrent.ConcurrentQueue<SimpleOSC.OSCMessage>();
+            Assert.Throws<System.FormatException>(() => SimpleOSC.DecodeOSCInto(received, packet, 0, packet.Length));
+            Assert.IsTrue(received.IsEmpty);
+        }
+
+        [Test]
+        public void ABlobWhichFillsThePacket_IsReceived()
+        {
+            var packet = new byte[] { (byte)'/', (byte)'a', 0, 0, (byte)',', (byte)'b', 0, 0, 0, 0, 0, 4, 1, 2, 3, 4 };
+            var received = new System.Collections.Concurrent.ConcurrentQueue<SimpleOSC.OSCMessage>();
+            SimpleOSC.DecodeOSCInto(received, packet, 0, packet.Length);
+            Assert.IsTrue(received.TryDequeue(out var message));
+            CollectionAssert.AreEqual(new byte[] { 1, 2, 3, 4 }, (byte[])message.arguments[0]);
+        }
     }
 }
