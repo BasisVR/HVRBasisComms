@@ -33,6 +33,11 @@ New additions:
   - The inputs are networked, with a range which can be changed: 0 to 1 by default for addresses which nothing in the avatar provides, such as those from OSC. Each input can be set to not be synced; it still is if a control or another calculated value needs it to be. The result is not networked, as everyone computes it.
   - Values which use each other are computed in order, within the same frame. Values in a loop are ignored, and values that nothing uses are not computed.
 
+Major modifications:
+- **Breaking:** The network format of high frequency variables (e.g. face tracking) changes. Users of older versions and of this version do not receive those values correctly from each other.
+- An address is now sent at high frequency when its value changes 120 times within 60 seconds, instead of 100 times over any period.
+- An address sent at high frequency goes back to low frequency when its value has not changed for at least 60 seconds.
+
 Modifications in existing HVR.Basis systems:
 - Material properties are no longer changed using a MaterialPropertyBlock. They are now changed on material instances that belong to the renderer.
 - Vixxy controls no longer depend on their own enabled state, or the active state of their GameObject and its parents.
