@@ -609,6 +609,10 @@ namespace HVR.Vixxy
         /// Added to the priority number (so it lowers the priority) of what has normal priority. Larger than any number of controls.
         private const int NormalPriorityOffset = 1 << 20;
 
+        /// Priority of the blendshapes moved by face tracking: above the controls that have all opacities at 1, and below the ones that
+        /// were given an opacity below 1, so that a control can blend an expression over a tracked face.
+        internal const int FaceTrackingPriority = NormalPriorityOffset - 1;
+
         private void RebuildControlPriorities()
         {
             _controlPriority.Clear();

@@ -260,6 +260,23 @@ namespace HVR.Basis.Comms.Tests
         }
 
         [Test]
+        public void A_blink_that_was_halfway_does_not_stay_when_tracking_starts_again()
+        {
+            var face = NewFace("lid");
+            NewActuation(false, new[] { face }, Definition(Jaw, "lid"));
+            StartTracking();
+            Submit(Jaw, 0.5f);
+            Frame();
+            StopTracking();
+            Frame();
+            SetWeight(face, "lid", 55f);
+            StartTracking();
+            Submit(Jaw, 0f);
+            Frame();
+            Assert.AreEqual(0f, Weight(face, "lid"));
+        }
+
+        [Test]
         public void Stopping_clears_what_others_left_on_the_blendshape()
         {
             var face = NewFace("lid");
@@ -276,6 +293,22 @@ namespace HVR.Basis.Comms.Tests
             Frame();
             Frame();
             Assert.AreEqual(35f, Weight(face, "lid"));
+        }
+
+        [Test]
+        public void Stopping_clears_a_blendshape_which_had_no_value_this_time()
+        {
+            var face = NewFace("lid");
+            NewActuation(false, new[] { face }, Definition(Jaw, "lid"));
+            for (var i = 0; i < 2; i++)
+            {
+                StartTracking();
+                Frame();
+                SetWeight(face, "lid", 55f);
+                StopTracking();
+                Frame();
+                Assert.AreEqual(0f, Weight(face, "lid"));
+            }
         }
 
         // ---------- within a frame ----------
@@ -392,10 +425,307 @@ namespace HVR.Basis.Comms.Tests
             Assert.AreEqual(70f, Weight(face, "jaw"), 1e-3f);
         }
 
+        [Test]
+        public void The_latest_values_show_as_soon_as_face_tracking_is_switched_on_again()
+        {
+            var face = NewFace("jaw", "smile");
+            NewActuation(false, new[] { face }, Definition(Jaw, "jaw"), Definition(Smile, "smile"));
+            _actuation.enabled = false;
+            StartTracking();
+            Submit(Jaw, 0.4f);
+            Frame();
+            Assert.AreEqual(0f, Weight(face, "jaw"));
+            _actuation.enabled = true;
+            Frame();
+            Assert.AreEqual((40f, 0f), (Weight(face, "jaw"), Weight(face, "smile")));
+
+            _actuation.enabled = false;
+            StopTracking();
+            _actuation.enabled = true;
+            Frame();
+            Assert.AreEqual(0f, Weight(face, "jaw"), "tracking is not active");
+        }
+
+        [Test]
+        public void Switching_off_face_tracking_which_never_started_leaves_the_face_as_it_was_made()
+        {
+            var face = NewFace("jaw");
+            SetWeight(face, "jaw", 30f);
+            NewActuation(false, new[] { face }, Definition(Jaw, "jaw"));
+            Frame();
+            _actuation.enabled = false;
+            Frame();
+            Assert.AreEqual(30f, Weight(face, "jaw"));
+        }
+
+        [Test]
+        public void Tracking_which_only_happened_while_switched_off_leaves_the_face_as_it_was_made()
+        {
+            var face = NewFace("jaw");
+            SetWeight(face, "jaw", 30f);
+            NewActuation(false, new[] { face }, Definition(Jaw, "jaw"));
+            _actuation.enabled = false;
+            StartTracking();
+            Submit(Jaw, 0.5f);
+            Frame();
+            StopTracking();
+            Frame();
+            Assert.AreEqual(30f, Weight(face, "jaw"));
+            _actuation.enabled = true;
+            StartTracking();
+            Frame();
+            Assert.AreEqual(30f, Weight(face, "jaw"), "the value was from before");
+        }
+
+        // ---------- layers ----------
+
+        [Test]
+        public void Tracking_has_no_layers_without_a_control_on_the_same_blendshape()
+        {
+            var face = NewFace("jaw", "smile", "unrelated");
+            NewActuation(false, new[] { face }, Definition(Jaw, "jaw"), Definition(Smile, "smile"));
+            StartTracking();
+            Submit(Jaw, 0.5f);
+            Frame();
+            Assert.IsFalse(_avatar.TryGetComponent<BasisLayeredControl>(out _));
+
+            NewControl(face, "unrelated", null);
+            NewControl(face, "smile", null);
+            Submit(Jaw, 0.25f);
+            Submit(Smile, 0.75f);
+            Frame();
+            var layers = _avatar.GetComponent<BasisLayeredControl>().RuntimeProperties.ToDictionary(property => property.accessor[0].name, property => property.overrides.Count);
+            CollectionAssert.AreEquivalent(new Dictionary<string, int> { { "unrelated", 1 }, { "smile", 3 } }, layers);
+            Assert.AreEqual((25f, 75f), (Weight(face, "jaw"), Weight(face, "smile")));
+        }
+
+        [Test]
+        public void Layers_are_not_added_again_when_tracking_starts_again()
+        {
+            var face = NewFace("lip");
+            NewActuation(false, new[] { face }, Definition(Smile, "lip", "lip"), Definition(Funnel, "lip"));
+            NewControl(face, "lip", null);
+            for (var i = 0; i < 5; i++)
+            {
+                StartTracking();
+                Submit(Smile, 0.5f);
+                Frame();
+                Assert.AreEqual(50f, Weight(face, "lip"), 1e-3f);
+                _actuation.enabled = false;
+                Frame();
+                _actuation.enabled = true;
+                Frame();
+                StopTracking();
+                Frame();
+            }
+            var property = _avatar.GetComponent<BasisLayeredControl>().RuntimeProperties.Single();
+            Assert.AreEqual(3, property.overrides.Count, "the control, one for the values, and one to go back to 0");
+
+            Object.DestroyImmediate(_actuation.gameObject);
+            Assert.AreEqual(2, property.overrides.Count);
+        }
+
+        [Test]
+        public void A_shared_blendshape_can_be_switched_off_and_on([Values] bool madeWhileOff)
+        {
+            var face = NewFace("smile");
+            NewActuation(false, new[] { face }, Definition(Smile, "smile"));
+            if (!madeWhileOff) Set(NewControl(face, "smile", null), 1f);
+            StartTracking();
+            Submit(Smile, 0.3f);
+            Frame();
+            _actuation.enabled = false;
+            if (madeWhileOff) Set(NewControl(face, "smile", null), 1f);
+            Frame();
+            Assert.AreEqual(80f, Weight(face, "smile"), 1e-3f);
+            Submit(Smile, 0.4f);
+            Frame();
+            Assert.AreEqual(80f, Weight(face, "smile"), 1e-3f);
+            _actuation.enabled = true;
+            Frame();
+            Assert.AreEqual(40f, Weight(face, "smile"), 1e-3f);
+        }
+
+        [Test]
+        public void A_value_from_the_network_shows_in_the_frame_it_arrives_on_a_shared_blendshape()
+        {
+            var face = NewFace("jaw");
+            NewActuation(false, new[] { face }, Definition(Jaw, "jaw"));
+            NewControl(face, "jaw", null);
+            StartTracking();
+            for (var i = 1; i <= 5; i++)
+            {
+                HVRCommsUpdateDriver.SimulateActuators();
+                Submit(Jaw, i / 10f);
+                HVRCommsUpdateDriver.SimulateVariableNetworking();
+                Assert.AreEqual(i * 10f, Weight(face, "jaw"), 1e-3f);
+            }
+        }
+
+        [Test]
+        public void Tracking_is_above_a_control_which_shows_again_when_tracking_stops()
+        {
+            var face = NewFace("smile");
+            NewActuation(false, new[] { face }, Definition(Smile, "smile"));
+            var control = NewControl(face, "smile", null);
+            Set(control, 1f);
+            Frame();
+            Assert.AreEqual(80f, Weight(face, "smile"), 1e-3f, "tracking is not active");
+            StartTracking();
+            Frame();
+            Assert.AreEqual(80f, Weight(face, "smile"), 1e-3f, "it has no value yet");
+            Submit(Smile, 0.3f);
+            Frame();
+            Assert.AreEqual(30f, Weight(face, "smile"), 1e-3f);
+            Set(control, 0f);
+            Set(control, 1f);
+            Frame();
+            Assert.AreEqual(30f, Weight(face, "smile"), 1e-3f);
+            StopTracking();
+            Frame();
+            Assert.AreEqual(80f, Weight(face, "smile"), 1e-3f);
+        }
+
+        [Test]
+        public void A_control_with_opacity_blends_over_a_tracked_face()
+        {
+            var face = NewFace("smile");
+            NewActuation(false, new[] { face }, Definition(Smile, "smile"));
+            var control = NewControl(face, "smile", new[] { 0f, 0.5f });
+            StartTracking();
+            Submit(Smile, 0.3f);
+            Frame();
+            Assert.AreEqual(30f, Weight(face, "smile"), 1e-3f);
+            Set(control, 1f);
+            Frame();
+            Assert.AreEqual((30f + 80f) / 2f, Weight(face, "smile"), 1e-3f);
+            Submit(Smile, 0.5f);
+            Frame();
+            Assert.AreEqual((50f + 80f) / 2f, Weight(face, "smile"), 1e-3f);
+            Set(control, 0f);
+            Frame();
+            Assert.AreEqual(50f, Weight(face, "smile"), 1e-3f);
+            StopTracking();
+            Frame();
+            Assert.AreEqual(0f, Weight(face, "smile"), 1e-3f);
+        }
+
+        [Test]
+        public void A_control_made_after_tracking_started_works_the_same()
+        {
+            var face = NewFace("smile");
+            NewActuation(false, new[] { face }, Definition(Smile, "smile"));
+            StartTracking();
+            Submit(Smile, 0.3f);
+            Frame();
+            var control = NewControl(face, "smile", null);
+            Set(control, 1f);
+            Frame();
+            Assert.AreEqual(30f, Weight(face, "smile"), 1e-3f);
+            StopTracking();
+            Frame();
+            Assert.AreEqual(80f, Weight(face, "smile"), 1e-3f);
+        }
+
+        [Test]
+        public void A_control_added_after_tracking_stopped_does_not_keep_a_blink_that_was_halfway()
+        {
+            var face = NewFace("lid");
+            NewActuation(false, new[] { face }, Definition(Smile, "lid"));
+            StartTracking();
+            Submit(Smile, 0.3f);
+            Frame();
+            StopTracking();
+            Frame();
+            SetWeight(face, "lid", 55f);
+            NewControl(face, "lid", new[] { 0f, 0.5f });
+            Assert.AreEqual(55f, Weight(face, "lid"));
+            StartTracking();
+            Frame();
+            Assert.AreEqual(0f, Weight(face, "lid"));
+        }
+
+        [Test]
+        public void Tracking_can_start_while_a_renderer_has_no_mesh()
+        {
+            var face = NewFace("jaw");
+            var other = NewFace("jaw");
+            NewActuation(false, new[] { face, other }, Definition(Jaw, "jaw"));
+            var mesh = face.sharedMesh;
+            face.sharedMesh = null;
+            using (new NoWarnings())
+            {
+                StartTracking();
+                Frame();
+                StopTracking();
+                Frame();
+                face.sharedMesh = mesh;
+                StartTracking();
+                Submit(Jaw, 0.5f);
+                Frame();
+            }
+            Assert.AreEqual((50f, 50f), (Weight(face, "jaw"), Weight(other, "jaw")));
+        }
+
+        [Test]
+        public void Moving_a_face_does_not_allocate([Values] bool isShared)
+        {
+            var names = Enumerable.Range(0, 60).Select(i => $"shape{i}").ToArray();
+            var face = NewFace(names);
+            NewActuation(false, new[] { face }, names.Select(name => Definition("FT/v2/" + name, name)).ToArray());
+            if (isShared) foreach (var name in names) NewControl(face, name, null);
+            StartTracking();
+            var ids = names.Select(name => HVRAddress.AddressToId("FT/v2/" + name)).ToArray();
+            var frame = 0;
+            void Move()
+            {
+                frame++;
+                for (var i = 0; i < ids.Length; i++) _store.Submit(ids[i], (frame * 7 + i) % 100 / 100f);
+                HVRCommsUpdateDriver.SimulateAll();
+            }
+            for (var i = 0; i < 10; i++) Move();
+            Assert.That(Move, Is.Not.AllocatingGCMemory());
+            Assert.AreEqual(frame * 7 % 100, Weight(face, "shape0"), 1e-3f);
+        }
+
+        // ---------- the component that users add ----------
+
+        [Test]
+        public void Automatic_face_tracking_moves_the_face()
+        {
+            var face = NewFace("jaw", "smile");
+            SetWeight(face, "smile", 30f);
+            _store = new HVRVariableStore();
+            NewComms(_avatar, _store);
+            var file = ScriptableObject.CreateInstance<BlendshapeActuationDefinitionFile>();
+            _toDestroy.Add(file);
+            file.definitions = new[] { Definition(Jaw, "jaw"), Definition(Smile, "smile") };
+            var holder = new GameObject("Face tracking");
+            holder.transform.SetParent(_avatar.transform);
+            var automatic = holder.AddComponent<AutomaticFaceTracking>();
+            automatic.useOverrideDefinitionFiles = true;
+            automatic.overrideDefinitionFiles = new[] { file };
+            _avatar.SetActive(true);
+            automatic.OnHVRAvatarReady(false);
+            Assert.IsTrue(automatic.successful);
+            _relay = automatic.faceTrackingActivityRelay;
+            automatic.blendshapeActuation.enabled = true; // Whatever the settings are on this computer.
+
+            Frame();
+            Assert.AreEqual((0f, 30f), (Weight(face, "jaw"), Weight(face, "smile")));
+            StartTracking();
+            Submit(Jaw, 0.4f);
+            Frame();
+            Assert.AreEqual((40f, 30f), (Weight(face, "jaw"), Weight(face, "smile")));
+            StopTracking();
+            Frame();
+            Assert.AreEqual((0f, 0f), (Weight(face, "jaw"), Weight(face, "smile")));
+        }
+
         // ---------- many random faces, against a model of the rules ----------
 
         [Test]
-        public void Random_faces_follow_the_rules([Values(1, 2, 3, 4, 5, 6)] int seed, [Values] bool isWearer)
+        public void Random_faces_follow_the_rules([Values(1, 2, 3, 4, 5, 6)] int seed, [Values] bool isWearer, [Values] bool someAreShared)
         {
             var random = new System.Random(seed);
             const int shapeCount = 40;
@@ -410,7 +740,7 @@ namespace HVR.Basis.Comms.Tests
                     0f, random.Next(4) == 0 ? 0.5f : 1f, Enumerable.Range(0, 1 + random.Next(3)).Select(_ => names[random.Next(shapeCount)]).ToArray()));
             }
             var addresses = definitions.Select(d => d.address).Distinct().ToArray();
-            var ownersOfShape = names.ToDictionary(name => name, name => definitions.Where(d => d.blendshapes.Contains(name)).Select(d => d.address).Distinct().Count());
+            var ownersOfShape = names.ToDictionary(name => name, name => definitions.Count(d => d.blendshapes.Contains(name)));
 
             // Weight on the renderer, and last weight that face tracking wrote (NaN: none).
             var weights = new Dictionary<(SkinnedMeshRenderer, string), (float now, float last)>();
@@ -425,6 +755,7 @@ namespace HVR.Basis.Comms.Tests
             }
             NewActuation(isWearer, faces, definitions.ToArray());
 
+            var shared = new HashSet<(SkinnedMeshRenderer, string)>();
             var tracking = false;
             for (var frame = 0; frame < 300; frame++)
             {
@@ -435,7 +766,7 @@ namespace HVR.Basis.Comms.Tests
                     else
                     {
                         StopTracking();
-                        foreach (var key in weights.Keys.ToArray()) if (ownersOfShape[key.Item2] > 0) weights[key] = (0f, 0f);
+                        foreach (var key in weights.Keys.ToArray()) if (ownersOfShape[key.Item2] > 0) weights[key] = (0f, float.NaN);
                     }
                 }
                 foreach (var address in addresses)
@@ -459,15 +790,30 @@ namespace HVR.Basis.Comms.Tests
                 Frame();
                 foreach (var pair in weights) Assert.AreEqual(pair.Value.now, Weight(pair.Key.Item1, pair.Key.Item2), 1e-3f, $"frame {frame}, {pair.Key.Item2}, tracking {tracking}");
 
-                // Something else moves a few blendshapes, such as a blink.
+                // Something else moves a few blendshapes, such as a blink. Not the ones with several definitions: within a frame, only the
+                // last one counts, so whether the blendshape was taken back depends on the values in between.
                 foreach (var key in weights.Keys.ToArray())
                 {
-                    if (random.Next(20) != 0 || ownersOfShape[key.Item2] > 1) continue;
+                    if (random.Next(20) != 0) continue;
                     var other = random.Next(100);
+                    if (ownersOfShape[key.Item2] > 1) continue;
                     SetWeight(key.Item1, key.Item2, other);
                     weights[key] = (other, weights[key].last);
                 }
+
+                // Something gets a layer on a blendshape, with nothing to show yet: this must not change anything.
+                if (!someAreShared || random.Next(10) != 0) continue;
+                var (renderer, shape) = weights.Keys.ElementAt(random.Next(weights.Count));
+                if (weights[(renderer, shape)].now != 0f || !shared.Add((renderer, shape))) continue;
+                var layered = BasisLayeredControl.GetOrCreate(_actuation);
+                layered.Register(renderer, new[] { new ControlledAccessor { type = ControlledAccessorType.BlendShape, name = shape } }, 5);
+                BlendshapeActuation.OnLayersRegistered(layered);
+                // If it had a value, it is shown again.
+                var last = weights[(renderer, shape)].last;
+                if (tracking && !float.IsNaN(last)) weights[(renderer, shape)] = (last, last);
             }
+            if (someAreShared) Assert.Greater(shared.Count, 5);
+            if (!someAreShared) Assert.IsFalse(_avatar.TryGetComponent<BasisLayeredControl>(out _));
         }
 
         // ---------- helpers ----------
@@ -540,6 +886,36 @@ namespace HVR.Basis.Comms.Tests
             typeof(HVRAvatarComms).GetProperty(nameof(HVRAvatarComms.VariableStore)).SetValue(comms, store);
             return comms;
         }
+
+        /// A control which moves a blendshape between 0 and 80.
+        private HVRVixxyControl NewControl(SkinnedMeshRenderer renderer, string blendshape, float[] opacities)
+        {
+            var holder = new GameObject("Control");
+            holder.SetActive(false);
+            holder.transform.SetParent(_avatar.transform);
+            var control = holder.AddComponent<HVRVixxyControl>();
+            control.networked = false;
+            var property = new HVRVixxyPropertyFloat
+            {
+                fullClassName = typeof(SkinnedMeshRenderer).FullName, variant = HVRVixxyPropertyVariant.BlendShape, propertyName = blendshape,
+                choices = new[] { 0f, 80f }
+            };
+            if (opacities != null) property.opacities = opacities;
+            control.subjects = new[]
+            {
+                new HVRVixxySubject
+                {
+                    selection = HVRVixxySelection.Normal, targets = new[] { renderer.gameObject }, childrenOf = Array.Empty<GameObject>(),
+                    exceptions = Array.Empty<GameObject>(), properties = new List<HVRVixxyPropertyBase> { property }
+                }
+            };
+            holder.SetActive(true);
+            control.OnHVRAvatarReady(_isWearer);
+            Frame();
+            return control;
+        }
+
+        private static void Set(HVRVixxyControl control, float value) => control.orchestrator.VariableStore.Submit(control.AddressId, value);
 
         private void Submit(string address, float value) => _store.Submit(HVRAddress.AddressToId(address), value);
 
