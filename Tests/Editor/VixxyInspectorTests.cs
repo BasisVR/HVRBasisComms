@@ -242,6 +242,55 @@ namespace HVR.Basis.Comms.Tests.Editor
         }
 
         [Test]
+        public void AddingAnObjectWithAJiggleRig_TogglesTheJiggleRig_OnInTheSecondChoice()
+        {
+            Assert.IsTrue(HVR_ComponentDictionary.TryGetComponentType("GatorDragonGames.JigglePhysics.JiggleRig", out var jiggleRigType), "JiggleRig not found");
+            var plain = new GameObject("Plain");
+            var withRig = new GameObject("With rig");
+            _others.Add(plain);
+            _others.Add(withRig);
+            withRig.SetActive(false); // The rig must not start simulating
+            var rig = withRig.AddComponent(jiggleRigType);
+            _go = new GameObject("Control");
+            var control = _go.AddComponent<HVRVixxyControl>();
+
+            AddToggle(control, withRig.transform);
+            AddToggle(control, plain.transform);
+
+            Assert.AreEqual(2, control.activations.Length);
+            Assert.AreSame(rig, control.activations[0].component);
+            Assert.AreSame(plain.transform, control.activations[1].component, "without a JiggleRig, the object itself is toggled");
+            foreach (var activation in control.activations)
+            {
+                CollectionAssert.AreEqual(new[] { false, true }, activation.choices);
+                CollectionAssert.AreEqual(new[] { 1f, 1f }, activation.opacities);
+            }
+        }
+
+        /// Drops a component in the empty field below the toggled objects.
+        private void AddToggle(HVRVixxyControl control, Component component)
+        {
+            var root = Build(control, out var editor);
+            var window = ScriptableObject.CreateInstance<EditorWindow>();
+            try
+            {
+                // Fields only send their events once they are in a window. Without a desktop (batch mode), Unity asserts while showing it.
+                LogAssert.ignoreFailingMessages = true;
+                window.ShowUtility();
+                window.rootVisualElement.Add(root);
+                var field = root.Query<UnityEditor.UIElements.ObjectField>().Where(f => f.objectType == typeof(Component) && f.value == null).First();
+                Assert.IsNotNull(field, "the field to add an object was not found");
+                field.value = component;
+            }
+            finally
+            {
+                window.Close();
+                LogAssert.ignoreFailingMessages = false;
+                Object.DestroyImmediate(editor);
+            }
+        }
+
+        [Test]
         public void Toggle_AloneAndFullyOpaque_ShowsNoOpacitySquares()
         {
             var target = new GameObject("Target"); _others.Add(target);
