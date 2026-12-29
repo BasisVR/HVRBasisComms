@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using Basis.Scripts.BasisSdk;
+using HVR.Basis.Comms;
 using UnityEditor;
 using UnityEngine;
 
@@ -128,6 +129,11 @@ namespace HVR.Vixxy.Editor
                         return true;
                     }
                 }
+            }
+            else if (variant == HVRVixxyPropertyVariant.Standard && HVRVixxyPropertyPath.Resolve(componentType, propertyName, out var path) == HVRVixxyPropertyBakeResult.Success
+                     && HVR_VixxyPermitted.IsPathPermitted(componentType, path))
+            {
+                return path.TryRead(component, out result);
             }
             else if (variant == HVRVixxyPropertyVariant.MaterialProperty)
             {

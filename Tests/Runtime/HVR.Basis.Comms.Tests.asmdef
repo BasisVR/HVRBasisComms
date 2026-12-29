@@ -3,11 +3,14 @@
     "rootNamespace": "",
     "references": [
         "HVR.Basis.Comms",
+        "Basis.LayeredControl",
+        "Basis.Constraints",
         "Basis Framework",
         "BasisNetworkCore",
         "BasisSDK",
         "BasisShims",
         "Cilbox",
+        "UnityEngine.UI",
         "UnityEngine.TestRunner"
     ],
     "includePlatforms": [],

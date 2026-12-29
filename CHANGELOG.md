@@ -1,6 +1,23 @@
 Changelog
 =====
 
+## 2026-11-21
+
+*Authored by Haï~*
+
+New additions:
+- Several Vixxy controls can now change the same object or property. The controls are applied as layers of BasisLayeredControl:
+  - Each choice of a toggled object or a property now has an opacity. When it is off, the control leaves that object or property to the other controls for that choice.
+  - Toggles and properties which have a choice with the opacity off take precedence over those which don't. Otherwise, the control that comes first in the hierarchy takes precedence.
+  - When no control applies, the object or property goes back to its original state.
+- Add material swaps in Vixxy: a Material property named m_Materials.Array.data[N] replaces the material of slot N of a renderer.
+- Vixxy can now change the weight of Basis constraints, and the weight of each of their sources: a float property named weight, or sources.Array.data[N].weight for source N.
+  - The names of these properties on the constraints of Unity (m_Weight and m_Sources.Array.data[N].weight) also work, as Basis replaces these constraints when an avatar loads.
+
+Modifications in existing HVR.Basis systems:
+- Material properties are no longer changed using a MaterialPropertyBlock. They are now changed on material instances that belong to the renderer.
+- Vixxy controls no longer depend on their own enabled state, or the active state of their GameObject and its parents.
+
 ## 2025-05-21
 
 *Authored by Haï~*

@@ -1,6 +1,8 @@
+using Basis.Scripts.BasisSdk.Constraints;
 using Unity.Scripting.LifecycleManagement;
 using System;
 using System.Collections.Generic;
+using HVR.Basis.Comms;
 using UnityEngine;
 using UnityEngine.Animations;
 using System.Linq;
@@ -105,6 +107,25 @@ namespace HVR.Vixxy
                 new List<string> { "rotation", "localRotation", "position", "localPosition", "localScale" }
             )
         };
+
+        /// This list defines what else can be accessed inside a type and the ones which inherit from it, such as the items of a list:
+        /// see HVRVixxyPropertyPath.Pattern. The component must notice by itself that the value has changed.
+        [NoAutoStaticsCleanup] private static readonly List<(Type, string)> PermittedPaths = new()
+        {
+            (typeof(Renderer), "materials[]"),
+            // Read again every frame by BasisConstraintSystem
+            (typeof(BasisConstraintBase), "weight"),
+            (typeof(BasisConstraintBase), "sources[].weight"),
+        };
+
+        internal static bool IsPathPermitted(Type type, HVRVixxyPropertyPath path)
+        {
+            foreach (var (permittedType, pattern) in PermittedPaths)
+            {
+                if (pattern == path.Pattern && permittedType.IsAssignableFrom(type)) return true;
+            }
+            return false;
+        }
 
         public static bool IsPermitted(string typeName) => RuntimePermittedTypeNames.Contains(typeName);
 
