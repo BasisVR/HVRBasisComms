@@ -859,19 +859,13 @@ namespace HVR.Vixxy.Editor
                    || type == typeof(Material[]);
         }
 
-        private static HVRVixxyPropertyBase GenerateProperty(MaterialPropertyType mptype, Type targetedType, string materialProperty)
+        internal static HVRVixxyPropertyBase GenerateProperty(MaterialPropertyType mptype, Type targetedType, string materialProperty)
         {
             switch (mptype)
             {
                 case MaterialPropertyType.Float:
+                case MaterialPropertyType.Int: // BasisLayeredControl rounds the value when the shader declares the property as an Integer.
                     return new HVRVixxyPropertyFloat
-                    {
-                        fullClassName = targetedType.FullName,
-                        variant = HVRVixxyPropertyVariant.MaterialProperty,
-                        propertyName = materialProperty,
-                    };
-                case MaterialPropertyType.Int:
-                    return new HVRVixxyPropertyInt
                     {
                         fullClassName = targetedType.FullName,
                         variant = HVRVixxyPropertyVariant.MaterialProperty,

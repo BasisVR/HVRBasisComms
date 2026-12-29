@@ -267,6 +267,30 @@ namespace HVR.Basis.Comms.Tests.Editor
             }
         }
 
+        [Test]
+        public void AddingAnIntegerShaderProperty_CreatesAFloatProperty_StartingAtItsValue()
+        {
+            var shader = ShaderUtil.CreateShaderAsset("Shader \"Hidden/HVR/IntegerPropertyTest\" { Properties { _Mode (\"Mode\", Integer) = 0  _OldMode (\"Old Mode\", Int) = 0 } SubShader { Pass { } } }");
+            var material = new Material(shader);
+            try
+            {
+                CollectionAssert.Contains(material.GetPropertyNames(MaterialPropertyType.Int), "_Mode");
+                var property = HVR.Vixxy.Editor.VLayoutChangeProperties.GenerateProperty(MaterialPropertyType.Int, typeof(MeshRenderer), "_Mode");
+                Assert.IsInstanceOf<HVRVixxyPropertyFloat>(property);
+                Assert.IsTrue(HVR_VixxyPermitted.IsTypeOfPropertyValuePermitted(property));
+
+                material.SetInteger("_Mode", 3);
+                material.SetFloat("_OldMode", 2f);
+                Assert.AreEqual(3f, HVR.Vixxy.Editor.HVR_EditorHelpers.GetNumber(material, "_Mode"));
+                Assert.AreEqual(2f, HVR.Vixxy.Editor.HVR_EditorHelpers.GetNumber(material, "_OldMode"));
+            }
+            finally
+            {
+                Object.DestroyImmediate(material);
+                Object.DestroyImmediate(shader);
+            }
+        }
+
         /// Drops a component in the empty field below the toggled objects.
         private void AddToggle(HVRVixxyControl control, Component component)
         {

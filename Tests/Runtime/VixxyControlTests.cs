@@ -214,6 +214,35 @@ namespace HVR.Basis.Comms.Tests
             Assert.AreEqual(authored, material.GetFloat("_Smoothness"), 1e-6f, "the material of the project must not change");
         }
 
+#if UNITY_EDITOR
+        [TestCase("_Mode")]
+        [TestCase("_OldMode")]
+        public void MaterialFloat_IsRounded_OnlyWhenTheShaderDeclaresAnInteger(string propertyName)
+        {
+            // "Int" is an old name for a float, "Integer" is a true integer.
+            var shader = UnityEditor.ShaderUtil.CreateShaderAsset("Shader \"Hidden/HVR/IntegerPropertyTest\" { Properties { _Mode (\"Mode\", Integer) = 0  _OldMode (\"Old Mode\", Int) = 0 } SubShader { Pass { } } }");
+            _toDestroy.Add(shader);
+            var material = new Material(shader);
+            _toDestroy.Add(material);
+            Assert.AreEqual(propertyName == "_Mode", material.HasInteger(propertyName), "the shader is not what this test needs");
+            var renderer = _target.AddComponent<MeshRenderer>();
+            renderer.sharedMaterial = material;
+            var control = NewControl("Mode", Subject(_target, new HVRVixxyPropertyFloat
+            {
+                fullClassName = typeof(MeshRenderer).FullName, variant = HVRVixxyPropertyVariant.MaterialProperty, propertyName = propertyName,
+                choices = new[] { 1f, 4f }
+            }));
+            Activate(control);
+
+            float Read() => propertyName == "_Mode" ? renderer.sharedMaterial.GetInteger(propertyName) : renderer.sharedMaterial.GetFloat(propertyName);
+            Assert.AreEqual(1f, Read());
+            SetValue(control, 1f);
+            Assert.AreEqual(4f, Read());
+            SetValue(control, 0.6f); // 2.8 between the two choices
+            Assert.AreEqual(propertyName == "_Mode" ? 3f : 2.8f, Read(), 1e-4f);
+        }
+#endif
+
         // ---------- transitions ----------
 
         [Test]

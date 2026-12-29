@@ -206,7 +206,6 @@ namespace HVR.Vixxy.Editor
             var path = subjectSp.propertyPath;
             AddButton(box, path, "float", () => new HVRVixxyPropertyFloat());
             AddButton(box, path, "bool", () => new HVRVixxyPropertyBool());
-            AddButton(box, path, "int", () => new HVRVixxyPropertyInt());
             AddButton(box, path, nameof(Color), () => new HVRVixxyPropertyColor());
             AddButton(box, path, nameof(Vector4), () => new HVRVixxyPropertyVector4());
             AddButton(box, path, nameof(Vector3), () => new HVRVixxyPropertyVector3());

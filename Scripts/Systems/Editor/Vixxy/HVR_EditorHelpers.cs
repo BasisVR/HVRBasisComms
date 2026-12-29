@@ -66,6 +66,12 @@ namespace HVR.Vixxy.Editor
             return results;
         }
 
+        /// The value of a number in a material. Unity stores those the shader declares as Integer separately from the others.
+        internal static float GetNumber(Material material, string propertyName)
+        {
+            return material.HasInteger(propertyName) ? material.GetInteger(propertyName) : material.GetFloat(propertyName);
+        }
+
         public static List<Transform> CollectAllNonEditorOnlyTransforms(BasisAvatar avatar)
         {
             return CollectAllNonEditorOnlyTransforms(avatar.transform);
@@ -159,7 +165,7 @@ namespace HVR.Vixxy.Editor
                             if (vixxyProperty is HVRVixxyPropertyColor) { result = sharedMaterial.GetColor(propertyName); return true; }
                             if (vixxyProperty is HVRVixxyPropertyColor32) { result = sharedMaterial.GetColor(propertyName); return true; }
                             if (vixxyProperty is HVRVixxyPropertyColorHDR) { result = sharedMaterial.GetColor(propertyName); return true; }
-                            if (vixxyProperty is HVRVixxyPropertyFloat) { result = sharedMaterial.GetFloat(propertyName); return true; }
+                            if (vixxyProperty is HVRVixxyPropertyFloat) { result = GetNumber(sharedMaterial, propertyName); return true; }
                             if (vixxyProperty is HVRVixxyPropertyInt) { result = sharedMaterial.GetInt(propertyName); return true; }
                             if (vixxyProperty is HVRVixxyPropertyVector4) { result = sharedMaterial.GetVector(propertyName); return true; }
                             if (vixxyProperty is HVRVixxyPropertyVector3) { result = sharedMaterial.GetVector(propertyName); return true; }
