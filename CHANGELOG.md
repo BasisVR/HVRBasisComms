@@ -43,6 +43,7 @@ Modifications in existing HVR.Basis systems:
 - Vixxy controls no longer depend on their own enabled state, or the active state of their GameObject and its parents.
 - Vixxy controls whose address is the output of a calculated value are not networked, and their default value is not used.
 - "Remember In This Avatar" now applies to all uploads of an avatar sharing the same Content Group. Existing saves are carried over to the group when the upload which made them is worn.
+- Remove support for Color32 properties in Vixxy.
 
 Fixes:
 - Fix "Remember In This Tag" was saving a single value for all controls of a tag. The value is now saved per tag and address. Values saved by the previous behaviour are not restored.

@@ -854,7 +854,6 @@ namespace HVR.Vixxy.Editor
                    || type == typeof(Vector2Int)
                    || type == typeof(Vector3Int)
                    || type == typeof(Color)
-                   || type == typeof(Color32)
                    || type == typeof(Quaternion)
                    || type.IsEnum
                    || type == typeof(Material[]);

@@ -163,7 +163,6 @@ namespace HVR.Vixxy.Editor
                         if (sharedMaterial.HasProperty(propertyName))
                         {
                             if (vixxyProperty is HVRVixxyPropertyColor) { result = sharedMaterial.GetColor(propertyName); return true; }
-                            if (vixxyProperty is HVRVixxyPropertyColor32) { result = sharedMaterial.GetColor(propertyName); return true; }
                             if (vixxyProperty is HVRVixxyPropertyColorHDR) { result = sharedMaterial.GetColor(propertyName); return true; }
                             if (vixxyProperty is HVRVixxyPropertyFloat) { result = GetNumber(sharedMaterial, propertyName); return true; }
                             if (vixxyProperty is HVRVixxyPropertyInt) { result = sharedMaterial.GetInt(propertyName); return true; }

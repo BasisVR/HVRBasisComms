@@ -411,6 +411,27 @@ namespace HVR.Basis.Comms.Tests
         }
 
         [Test]
+        public void Color32Properties_OfExistingAvatars_AreRefused_WithoutAffectingTheOthers()
+        {
+            var legacy = new HVRVixxyPropertyColor32
+            {
+                fullClassName = typeof(MeshRenderer).FullName, variant = HVRVixxyPropertyVariant.MaterialProperty, propertyName = "_BaseColor",
+                choices = new Color32[] { Color.red, Color.blue }
+            };
+            var material = new Material(Shader.Find("Universal Render Pipeline/Lit"));
+            _toDestroy.Add(material);
+            var renderer = _target.AddComponent<MeshRenderer>();
+            renderer.sharedMaterial = material;
+            var control = NewControl("Legacy", Subject(_target, legacy, Scale(1f, 2f)));
+            Activate(control);
+
+            Assert.AreEqual(HVRVixxyPropertyBakeResult.TypeOfPropertyValueIsNotPermitted, legacy.BakeResult);
+            Assert.AreSame(legacy, control.subjects[0].properties[0], "it is not converted");
+            Assert.AreEqual(2f, ScaleAt(control, 1f), 1e-4f);
+            Assert.AreEqual(material.GetColor("_BaseColor"), renderer.sharedMaterial.GetColor("_BaseColor"));
+        }
+
+        [Test]
         public void APropertyWithFewerChoicesThanTheControl_IsRefused()
         {
             var property = Scale(1f, 2f);

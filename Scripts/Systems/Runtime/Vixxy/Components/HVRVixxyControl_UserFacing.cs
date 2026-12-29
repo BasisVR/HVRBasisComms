@@ -483,7 +483,8 @@ namespace HVR.Vixxy
         }
     }
 
-    /// LEGACY TYPE. This is to fix a serialization issue. Automatically converted to HVRVixxyPropertyColorHDR.
+    /// NOT SUPPORTED: this type was used by mistake for HDR colors until 2026-05-09, and is no longer applied. Use HVRVixxyPropertyColorHDR.
+    /// Do not remove it: existing avatars may still refer to it through SerializeReference.
     [Serializable] public class HVRVixxyPropertyColor32 : HVRVixxyProperty<Color32> { public HVRVixxyPropertyColorHDRInterpolation interpolation; }
 
     [Serializable]
