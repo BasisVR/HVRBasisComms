@@ -409,6 +409,34 @@ namespace HVR.Basis.Comms.Tests
 
         // ---------- failures ----------
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public void NaN_IsIgnored(bool withTransition)
+        {
+            var control = NewControl("NaN", Subject(_target, Scale(1f, 2f)));
+            if (withTransition)
+            {
+                control.transition = HVRVixxyTransitionMode.Advanced;
+                control.filters = new List<HVRVixxyFilterBase> { new HVRSmoothVixxyFilter { secondsPerUnit = 0.1f } }; // It continues from its previous value.
+            }
+            Activate(control);
+            void SetAndFinish(float value)
+            {
+                SetValue(control, value);
+                if (withTransition) control.ApplyFilters(10f);
+                control.Actuate();
+                BasisLayeredControl.SimulateAll();
+            }
+
+            SetAndFinish(0.5f);
+            Assert.AreEqual(1.5f, _target.transform.localScale.x, 1e-4f);
+            SetAndFinish(float.NaN);
+            Assert.AreEqual(1.5f, _target.transform.localScale.x, 1e-4f, "keeps the last value");
+            Assert.AreEqual(0.5f, AcquisitionService.SceneInstance.VariableStore.GetValue(control.AddressId), 1e-4f);
+            SetAndFinish(1f);
+            Assert.AreEqual(2f, _target.transform.localScale.x, 1e-4f, "the next values still work");
+        }
+
         [Test]
         public void AControlWhichFails_DoesNotStopTheOthers_AndIsLoggedOnce()
         {

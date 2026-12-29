@@ -15,6 +15,7 @@ namespace HVR.Basis.Comms
         public void Submit(int addressId, float value)
         {
             if (addressId == 0) throw new IndexOutOfRangeException("Address cannot be zero, this may indicate an initialization issue.");
+            if (float.IsNaN(value)) return; // It can come from OSC or from other users, and would spread to everything calculated from it.
 
             if (_addressIdToListenerState.TryGetValue(addressId, out var listenerState))
             {
@@ -34,6 +35,7 @@ namespace HVR.Basis.Comms
         public void SubmitOrDefineDefaultValue(int addressId, float value)
         {
             if (addressId == 0) throw new IndexOutOfRangeException("Address cannot be zero, this may indicate an initialization issue.");
+            if (float.IsNaN(value)) return; // It can come from OSC or from other users, and would spread to everything calculated from it.
 
             if (_addressIdToListenerState.TryGetValue(addressId, out var listenerState))
             {
