@@ -213,6 +213,20 @@ namespace HVR.Basis.Comms.Tests.Editor
             CollectionAssert.AreEqual(new[] { 0.5f, 0.25f, 0.75f }, control.subjects[0].properties.Select(property => ((HVRVixxyPropertyFloat)property).choices[0]));
         }
 
+        [Test]
+        public void TextProperty_CanSampleItsValueFromTheScene()
+        {
+            _go = new GameObject("Target");
+            _go.AddComponent<UnityEngine.UI.Text>().text = "From the scene";
+            var control = NewControl("Text", _go, null, true);
+            var property = new HVRVixxyPropertyString { fullClassName = typeof(UnityEngine.UI.Text).FullName, propertyName = "text", choices = new[] { "a", "b" } };
+            control.subjects[0].properties.Clear();
+            control.subjects[0].properties.Add(property);
+
+            Sample(control, 0, 1);
+            CollectionAssert.AreEqual(new[] { "a", "From the scene" }, ((HVRVixxyPropertyString)control.subjects[0].properties[0]).choices);
+        }
+
         /// A property created in a newer version, then opened in this one, is null (SerializeReference).
         [Test]
         public void Choices_CanBeEdited_WhenAPropertyIsOfAnUnknownType()

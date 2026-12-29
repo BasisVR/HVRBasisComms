@@ -447,6 +447,7 @@ namespace HVR.Vixxy.Editor
         {
             if (capturedValue is Color colorValue) { choiceElementSp.colorValue = colorValue; }
             else if (capturedValue is bool boolValue) { choiceElementSp.boolValue = boolValue; }
+            else if (capturedValue is string stringValue) { choiceElementSp.stringValue = stringValue; }
             else if (capturedValue is float floatValue) { choiceElementSp.floatValue = floatValue; }
             else if (capturedValue is int intValue) { choiceElementSp.intValue = intValue; }
             else if (capturedValue is Quaternion quaternionValue) { choiceElementSp.vector3Value = quaternionValue.eulerAngles; } // !!!

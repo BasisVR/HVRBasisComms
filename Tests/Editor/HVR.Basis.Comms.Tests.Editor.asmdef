@@ -9,6 +9,7 @@
         "BasisSDK",
         "BasisShims",
         "Cilbox",
+        "UnityEngine.UI",
         "UnityEngine.TestRunner"
     ],
     "includePlatforms": [
