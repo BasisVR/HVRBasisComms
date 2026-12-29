@@ -455,6 +455,43 @@ namespace HVR.Basis.Comms.Tests
         }
 
         [Test]
+        public void Text_ShowsTheValue_AtEveryChoice()
+        {
+            const string format = "{0:0.0} {1:0}% {2:0.0}";
+            var label = _target.AddComponent<UnityEngine.UI.Text>();
+            var control = NewControl("Text", Subject(_target, new HVRVixxyPropertyString
+            {
+                fullClassName = typeof(UnityEngine.UI.Text).FullName, propertyName = "text", choices = new[] { format, format, format }
+            }));
+            control.choices = Choices(0f, 1f, 2f);
+            Activate(control);
+
+            Assert.AreEqual("0.0 0% 0.0", label.text, "first choice");
+            SetValue(control, 0.5f);
+            Assert.AreEqual("0.5 50% 0.5", label.text, "between two choices");
+            SetValue(control, 1.9f);
+            Assert.AreEqual("1.9 190% 0.9", label.text, "just before the last choice");
+            SetValue(control, 2f);
+            Assert.AreEqual("2.0 200% 1.0", label.text, "last choice");
+        }
+
+        [Test]
+        public void Text_ShowsTheValue_WhenTheOtherChoiceHasNoOpacity()
+        {
+            var label = _target.AddComponent<UnityEngine.UI.Text>();
+            label.text = "Original";
+            var control = NewControl("Text", Subject(_target, new HVRVixxyPropertyString
+            {
+                fullClassName = typeof(UnityEngine.UI.Text).FullName, propertyName = "text", choices = new[] { "", "{0:0.0} {2:0.0}" }, opacities = new[] { 0f, 1f }
+            }));
+            Activate(control);
+
+            Assert.AreEqual("Original", label.text);
+            SetValue(control, 1f);
+            Assert.AreEqual("1.0 1.0", label.text);
+        }
+
+        [Test]
         public void AControlWhichFails_DoesNotStopTheOthers_AndIsLoggedOnce()
         {
             var broken = Scale(1f, 2f);

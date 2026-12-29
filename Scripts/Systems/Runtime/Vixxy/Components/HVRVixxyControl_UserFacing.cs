@@ -360,6 +360,8 @@ namespace HVR.Vixxy
         public virtual void SwapChoiceIndices(int indexA, int indexB) {}
         public virtual LayeredValue CalculateLerpValue(float active01, int inactiveIndex, int activeIndex, float absoluteValue) { throw new NotImplementedException(); }
         public virtual LayeredValue GetValueForChoice(int choice) { throw new NotImplementedException(); }
+        /// Same, for the properties whose value also depends on the value of the control (see HVRVixxyPropertyString).
+        public virtual LayeredValue GetValueForChoice(int choice, float active01, float absoluteValue) => GetValueForChoice(choice);
         public virtual List<Object> ListAssets() { return new List<Object>(); }
     }
 
@@ -568,6 +570,11 @@ namespace HVR.Vixxy
         public override LayeredValue CalculateLerpValue(float active01, int inactiveIndex, int activeIndex, float absoluteValue)
         {
             return Format(ApplyThresholdFunction(active01, inactiveIndex, activeIndex, threshold), active01, absoluteValue);
+        }
+
+        public override LayeredValue GetValueForChoice(int choice, float active01, float absoluteValue)
+        {
+            return Format(choices[choice], active01, absoluteValue);
         }
 
         private static LayeredValue Format(string result, float active01, float absoluteValue)

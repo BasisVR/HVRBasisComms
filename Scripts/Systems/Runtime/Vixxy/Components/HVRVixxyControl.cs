@@ -776,7 +776,7 @@ namespace HVR.Vixxy
                     if (!ResolveExistingChoices(inactiveOpacity, activeOpacity, ref from, ref to, ref amount, ref exact)) propertyOpacity = 0f;
 
                     if (propertyOpacity <= 0f) SetLayers(property, LayeredValue.Null, 0f, true);
-                    else SetLayers(property, ResolveValue(property, from, to, amount, exact, _actuatedValue), propertyOpacity);
+                    else SetLayers(property, ResolveValue(property, from, to, amount, exact, amount01, _actuatedValue), propertyOpacity);
                 }
             }
         }
@@ -857,13 +857,13 @@ namespace HVR.Vixxy
             inactiveIndex = lerpFromChoiceIndex;
             activeIndex = lerpToChoiceIndex;
             isExactChoice = lerpFromChoiceIndex == lerpToChoiceIndex;
-            amount01 = isExactChoice ? 0f : Mathf.InverseLerp(choices[lerpFromChoiceIndex].value, choices[lerpToChoiceIndex].value, actuatedValue);
+            amount01 = isExactChoice ? (lerpFromChoiceIndex == ChoiceIndexOrderedByValue[0] ? 0f : 1f) : Mathf.InverseLerp(choices[lerpFromChoiceIndex].value, choices[lerpToChoiceIndex].value, actuatedValue);
         }
 
-        private static LayeredValue ResolveValue(HVRVixxyPropertyBase property, int inactiveIndex, int activeIndex, float amount01, bool isExactChoice, float actuatedValue)
+        private static LayeredValue ResolveValue(HVRVixxyPropertyBase property, int inactiveIndex, int activeIndex, float amount01, bool isExactChoice, float progress01, float actuatedValue)
         {
             return isExactChoice
-                ? property.GetValueForChoice(inactiveIndex)
+                ? property.GetValueForChoice(inactiveIndex, progress01, actuatedValue)
                 : property.CalculateLerpValue(amount01, inactiveIndex, activeIndex, actuatedValue);
         }
 
