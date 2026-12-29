@@ -26,7 +26,7 @@ namespace HVR.Vixxy
         public HVRVixxyControl Control => control;
         public HVRVixxyControlPresentation Presentation => presentation;
 
-        private bool TryResolveActualControl(out HVRVixxyControl result)
+        internal bool TryResolveActualControl(out HVRVixxyControl result)
         {
             var controlsOnThis = GetComponents<HVRVixxyControl>(); // This may return 0 elements.
             if (controlsOnThis.Length == 1)
@@ -55,7 +55,12 @@ namespace HVR.Vixxy
 
             _value = control != null ? control.defaultValue : 0f;
 
-            if (control != null && isActiveAndEnabled) StartCoroutine(RestoreNextFrame());
+            // The menu item restores its value whatever its own enabled state: an inactive object cannot run a coroutine, so the comms runs it.
+            if (control != null)
+            {
+                MonoBehaviour host = isActiveAndEnabled ? this : _comms;
+                if (host != null && host.isActiveAndEnabled) host.StartCoroutine(RestoreNextFrame());
+            }
         }
 
         public void OnHVRReadyBothAvatarAndNetwork(bool isWearer)
@@ -69,7 +74,7 @@ namespace HVR.Vixxy
             if (control == null) yield break;
 
             var saved = 0f;
-            var found = TryResolvePersistenceKey(out var key) && HVRVixxyPersistentStore.TryGet(key, out saved);
+            var found = TryResolvePersistenceKey(out var key, out var legacyKey) && HVRVixxyPersistentStore.TryRestore(key, legacyKey, out saved);
             if (found)
             {
                 _value = saved;
@@ -78,9 +83,11 @@ namespace HVR.Vixxy
             }
         }
 
-        private bool TryResolvePersistenceKey(out string key)
+        /// legacyKey is only set when key is shared by a content group: it is the key of this specific upload.
+        private bool TryResolvePersistenceKey(out string key, out string legacyKey)
         {
             key = null;
+            legacyKey = null;
             if (control == null) return false;
 
             var address = control.IsInitialized ? control.Address : control.CalculateAddress();
@@ -88,12 +95,12 @@ namespace HVR.Vixxy
             switch (remember)
             {
                 case HVRVixxyRememberScope.RememberInThisAvatar:
-                    if (string.IsNullOrEmpty(BasisLocalPlayer.CurrentAvatarUniqueID)) return false;
-                    key = $"avatar:{BasisLocalPlayer.CurrentAvatarUniqueID}|{address}";
-                    return true;
+                    var avatar = HVRCommsUtil.GetAvatar(this);
+                    var contentGroupId = avatar != null ? avatar.BasisBundleDescription?.ContentGroupId : null;
+                    return HVRVixxyPersistentStore.TryResolveAvatarKeys(BasisLocalPlayer.CurrentAvatarUniqueID, contentGroupId, address, out key, out legacyKey);
                 case HVRVixxyRememberScope.RememberInThisTag:
                     if (string.IsNullOrEmpty(rememberTag)) return false;
-                    key = $"tag:{rememberTag}";
+                    key = $"tag:{rememberTag}|{address}";
                     return true;
                 case HVRVixxyRememberScope.RememberAcrossAvatars:
                     key = $"global:{address}";
@@ -158,9 +165,9 @@ namespace HVR.Vixxy
                 var actualAddress = control.IsInitialized ? control.AddressId : HVRAddress.AddressToId(control.CalculateAddress());
                 _comms.VariableStore.SubmitOrDefineDefaultValue(actualAddress, _value);
 
-                if (TryResolvePersistenceKey(out var key))
+                if (TryResolvePersistenceKey(out var key, out var legacyKey))
                 {
-                    HVRVixxyPersistentStore.Set(key, _value, control.defaultValue);
+                    HVRVixxyPersistentStore.Save(key, legacyKey, _value, control.defaultValue);
                 }
             }
         }

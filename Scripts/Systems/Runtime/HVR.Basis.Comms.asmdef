@@ -10,7 +10,9 @@
         "HVR.Basis.Comms.HVRUtility",
         "Unity.Addressables",
         "Unity.ResourceManager",
-        "BasisNetworkClient"
+        "BasisNetworkClient",
+        "Basis.LayeredControl",
+        "Basis.MeshRegions"
     ],
     "includePlatforms": [],
     "excludePlatforms": [],

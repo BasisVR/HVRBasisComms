@@ -1,6 +1,61 @@
 Changelog
 =====
 
+## 1.0.0 - 2026-12-29
+
+*Authored by Haï~*
+
+New additions:
+- Several Vixxy controls can now change the same object or property. The controls are applied as layers of BasisLayeredControl:
+  - Each choice of a toggled object or a property now has an opacity. When it is off, the control leaves that object or property to the other controls for that choice.
+  - Toggles and properties which have a choice with the opacity off take precedence over those which don't. Otherwise, the control that comes first in the hierarchy takes precedence.
+  - When no control applies, the object or property goes back to its original state.
+- Add Basis Mesh Regions: named regions of a renderer's mesh that Vixxy can hide and show at run time, in every Mesh LOD level.
+  - New component BasisMeshRegionSelector (with its baked BasisMeshRegionData asset), new Vixxy property variant MeshRegion (a bool: true is shown), new "Regions" tab in the property editor.
+  - A compute shader rewrites the mesh's own GPU index buffer once per frame, only when a region changed: triangles of a hidden region get the indices (0,0,0). Vertices, bones and blend shapes are not touched.
+  - A mesh that only one component uses is changed in place; when a second component uses the same mesh, each works on its own copy and the shared mesh is put back.
+  - Needs compute shaders (not available on WebGL). Any number of regions per mesh. The data is validated against the mesh before anything is written.
+- Add material swaps in Vixxy: a Material property named m_Materials.Array.data[N] replaces the material of slot N of a renderer.
+- Vixxy can now change the weight of Basis constraints, and the weight of each of their sources: a float property named weight, or sources.Array.data[N].weight for source N.
+  - The names of these properties on the constraints of Unity (m_Weight and m_Sources.Array.data[N].weight) also work, as Basis replaces these constraints when an avatar loads.
+- Add HVR Component Condition component.
+  - A Component Condition can momentarily override the value of the Vixxy controls on its GameObject, based on whether any or all of some components are enabled or disabled.
+  - A component is enabled when its GameObject is active in the hierarchy and its own enabled state, if it has one, is on. A Transform stands for its GameObject.
+  - Conditions are evaluated every frame after BasisLayeredControl applied the layers; chained conditions settle within the frame (5 to 9 passes at most).
+  - Works whatever the enabled state of the component or its GameObject.
+  - Allowed in avatar content policy.
+- Add HVR Calculate New Values component. It computes new addresses from other addresses, which Vixxy controls and other calculated values can then use. One component can calculate several values.
+  - The calculation is a list of steps applied from top to bottom: start, add, subtract, multiply, divide, absolute value, ceil, floor, round, repeat (a modulo which also works below zero), remap with optional clamping, animation curve, cos, sin, tan, acos, asin, atan in radians, comparisons (greater, less, or equal), and boolean algebra (and, or, not, xor), where the result is 1 or 0. Steps which cannot change the result are skipped, such as what is multiplied by zero, or the other side of an "and" which is already false. The result when dividing by zero, or when tan, acos or asin have none, can be chosen. A step uses an address, a number, or the result of an earlier step.
+  - The steps can be generated from a formula typed in the inspector, such as "MouthSmileLeft - MouthSmileRight". Names of face tracking, visemes, and addresses of the avatar are replaced with the actual address in the steps.
+  - Changing the steps in the inspector also changes the formula.
+  - It can be created from the inspector of a control, in the list of what activates it.
+  - The inspector shows the range of the result, warnings, and the result of every step: with sliders in Edit Mode, and with the real values in Play Mode.
+  - The inputs are networked, with a range which can be changed: 0 to 1 by default for addresses which nothing in the avatar provides, such as those from OSC. Each input can be set to not be synced; it still is if a control or another calculated value needs it to be. The result is not networked, as everyone computes it.
+  - Values which use each other are computed in order, within the same frame. Values in a loop are ignored, and values that nothing uses are not computed.
+
+Major modifications:
+- **Breaking:** The network format of high frequency variables (e.g. face tracking) changes. Users of older versions and of this version do not receive those values correctly from each other.
+- An address is now sent at high frequency when its value changes 120 times within 60 seconds, instead of 100 times over any period.
+- An address sent at high frequency goes back to low frequency when its value has not changed for at least 60 seconds.
+
+Modifications in existing HVR.Basis systems:
+- Material properties are no longer changed using a MaterialPropertyBlock. They are now changed on material instances that belong to the renderer.
+- Vixxy controls no longer depend on their own enabled state, or the active state of their GameObject and its parents.
+- Vixxy controls whose address is the output of a calculated value are not networked, and their default value is not used.
+- "Remember In This Avatar" now applies to all uploads of an avatar sharing the same Content Group. Existing saves are carried over to the group when the upload which made them is worn.
+- Remove support for Color32 properties in Vixxy.
+
+Fixes:
+- Fix "Remember In This Tag" was saving a single value for all controls of a tag. The value is now saved per tag and address. Values saved by the previous behaviour are not restored.
+- Fix too many addresses could be sent at high frequency. No more than 240 addresses are now sent at high frequency per avatar; the others stay at low frequency.
+- Fix changes to the networked variables could be lost on bad connections.
+- Fix a large number of high frequency variables was failing to be sent.
+- Fix empty network updates were stalling the interpolation of values received from other users.
+- Fix colors using Oklab interpolation were too dark, even when fully on one choice. They now match the colors picked in the choices.
+- Fix HVRMeasure was ignoring the Custom space when measuring a distance, a speed or a raycast, and used world space instead.
+- Fix the inspector of Vixxy controls was offering networking options for the output of a HVR Measure, which is never networked.
+- Fix shader properties declared as Integer had no effect when changed by Vixxy. They are now changed like the other numbers, and rounded.
+
 ## 2025-05-21
 
 *Authored by Haï~*

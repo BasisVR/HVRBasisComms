@@ -1,6 +1,8 @@
 using Unity.Scripting.LifecycleManagement;
 using System;
 using System.Collections.Generic;
+using Basis.Scripts.MeshRegions;
+using Basis.Scripts.LayeredControl;
 using HVR.Vixxy;
 using Unity.Profiling;
 
@@ -14,15 +16,24 @@ namespace HVR.Basis.Comms
     [NoAutoStaticsCleanup]
     public static class HVRCommsUpdateDriver
     {
+        private static readonly TickList<Action> Measures = new();
         private static readonly TickList<HVRVixxyOrchestrator> Orchestrators = new();
         private static readonly TickList<FaceTrackingActivityRelay> ActivityRelays = new();
         private static readonly TickList<HVRVariableNetworking> VariableNetworkers = new();
         private static readonly TickList<EyeTrackingBoneActuation> EyeActuations = new();
 
+        private static readonly ProfilerMarker MeasureMarker = new ProfilerMarker("HVRComms.Measure");
         private static readonly ProfilerMarker VixxyMarker = new ProfilerMarker("HVRComms.VixxyOrchestrator");
+        private static readonly ProfilerMarker LayeredControlMarker = new ProfilerMarker("HVRComms.BasisLayeredControl");
+        private static readonly ProfilerMarker ComponentConditionMarker = new ProfilerMarker("HVRComms.ComponentCondition");
+        private static readonly ProfilerMarker MeshRegionsMarker = new ProfilerMarker("HVRComms.MeshRegions");
         private static readonly ProfilerMarker ActivityMarker = new ProfilerMarker("HVRComms.FaceTrackingActivity");
         private static readonly ProfilerMarker VariableNetworkingMarker = new ProfilerMarker("HVRComms.VariableNetworking");
         private static readonly ProfilerMarker EyeActuationMarker = new ProfilerMarker("HVRComms.EyeTrackingBoneActuation");
+
+        /// HVRMeasure registers its own private tick, so that the method does not need to be visible here.
+        internal static void RegisterMeasure(Action tick) => Measures.Add(tick);
+        internal static void UnregisterMeasure(Action tick) => Measures.Remove(tick);
 
         internal static void Register(HVRVixxyOrchestrator instance) => Orchestrators.Add(instance);
         internal static void Unregister(HVRVixxyOrchestrator instance) => Orchestrators.Remove(instance);
@@ -49,16 +60,37 @@ namespace HVR.Basis.Comms
         }
 
         /// <summary>
-        /// Eye actuation, Vixxy orchestration and face-tracking activity, in that order.
+        /// Measures, eye actuation, Vixxy orchestration and face-tracking activity, in that order.
         /// Vixxy actuates blendshapes/materials here, so this must run before BasisBlendShapeDriver
         /// and before the avatar renders.
         /// </summary>
         public static void SimulateActuators()
         {
+            SimulateMeasures();
             SimulateEyeActuations();
             SimulateOrchestrators();
+            SimulateLayeredControls();
+            SimulateComponentConditions();
+            SimulateMeshRegions();
             SimulateActivityRelays();
             HVRVixxyPersistentStore.Tick();
+        }
+
+        /// Runs first, so that the measured values drive the controls within the same frame.
+        public static void SimulateMeasures()
+        {
+            using (MeasureMarker.Auto())
+            {
+                var items = Measures.Snapshot(out var count);
+                for (var i = 0; i < count; i++)
+                {
+                    try { items[i](); }
+                    catch (Exception ex)
+                    {
+                        if (Measures.IsFirstFailure(items[i])) BasisDebug.LogError($"HVRMeasure update failed: {ex}", BasisDebug.LogTag.Avatar);
+                    }
+                }
+            }
         }
 
         public static void SimulateEyeActuations()
@@ -69,7 +101,10 @@ namespace HVR.Basis.Comms
                 for (var i = 0; i < count; i++)
                 {
                     try { items[i].SimulateTick(); }
-                    catch (Exception ex) { BasisDebug.LogError($"EyeTrackingBoneActuation update failed: {ex}"); }
+                    catch (Exception ex)
+                    {
+                        if (EyeActuations.IsFirstFailure(items[i])) BasisDebug.LogError($"EyeTrackingBoneActuation update failed: {ex}", BasisDebug.LogTag.Avatar);
+                    }
                 }
             }
         }
@@ -82,8 +117,64 @@ namespace HVR.Basis.Comms
                 for (var i = 0; i < count; i++)
                 {
                     try { items[i].SimulateTick(); }
-                    catch (Exception ex) { BasisDebug.LogError($"HVRVixxyOrchestrator update failed: {ex}"); }
+                    catch (Exception ex)
+                    {
+                        if (Orchestrators.IsFirstFailure(items[i])) BasisDebug.LogError($"HVRVixxyOrchestrator update failed: {ex}", BasisDebug.LogTag.Avatar);
+                    }
                 }
+            }
+        }
+
+        /// Applies the BasisLayeredControl layers that changed (including the ones the orchestrators just set).
+        /// Must run after SimulateOrchestrators.
+        public static void SimulateLayeredControls()
+        {
+            using (LayeredControlMarker.Auto())
+            {
+                BasisLayeredControl.SimulateAll();
+            }
+        }
+
+        /// Checks the component conditions against what BasisLayeredControl just applied. When a condition changes the value of a
+        /// control, that control is actuated and BasisLayeredControl applies again, so that conditions which depend on each other settle
+        /// within the frame. The number of passes is random (5 to 9) so that nothing relies on a specific number of passes.
+        /// Must run after SimulateLayeredControls.
+        public static void SimulateComponentConditions()
+        {
+            using (ComponentConditionMarker.Auto())
+            {
+                var items = Orchestrators.Snapshot(out var count);
+                var passesLeft = -1;
+                while (true)
+                {
+                    var anyActuated = false;
+                    for (var i = 0; i < count; i++)
+                    {
+                        try { anyActuated |= items[i].EvaluateComponentConditions(); }
+                        catch (Exception ex)
+                        {
+                            if (items[i].componentConditionFailureLogged) continue;
+                            items[i].componentConditionFailureLogged = true;
+                            BasisDebug.LogError($"HVRVixxyOrchestrator component condition failed: {ex}", BasisDebug.LogTag.Avatar);
+                        }
+                    }
+                    if (!anyActuated) return;
+
+                    BasisLayeredControl.SimulateAll();
+                    if (passesLeft < 0) passesLeft = UnityEngine.Random.Range(5, 10);
+                    passesLeft--;
+                    if (passesLeft <= 0) return;
+                }
+            }
+        }
+
+        /// Applies the hidden and shown mesh regions to the meshes (com.basis.framework, MeshRegions: a compute shader rewrites the index buffer, only for the
+        /// components whose regions changed). Must run after SimulateLayeredControls, which writes the visibility of the regions.
+        public static void SimulateMeshRegions()
+        {
+            using (MeshRegionsMarker.Auto())
+            {
+                BasisMeshRegionSystem.SimulateAll();
             }
         }
 
@@ -95,7 +186,10 @@ namespace HVR.Basis.Comms
                 for (var i = 0; i < count; i++)
                 {
                     try { items[i].SimulateTick(); }
-                    catch (Exception ex) { BasisDebug.LogError($"FaceTrackingActivityRelay update failed: {ex}"); }
+                    catch (Exception ex)
+                    {
+                        if (ActivityRelays.IsFirstFailure(items[i])) BasisDebug.LogError($"FaceTrackingActivityRelay update failed: {ex}", BasisDebug.LogTag.Avatar);
+                    }
                 }
             }
         }
@@ -114,7 +208,10 @@ namespace HVR.Basis.Comms
                 for (var i = 0; i < count; i++)
                 {
                     try { items[i].SimulateTick(deltaTime); }
-                    catch (Exception ex) { BasisDebug.LogError($"HVRVariableNetworking update failed: {ex}"); }
+                    catch (Exception ex)
+                    {
+                        if (VariableNetworkers.IsFirstFailure(items[i])) BasisDebug.LogError($"HVRVariableNetworking update failed: {ex}", BasisDebug.LogTag.Avatar);
+                    }
                 }
             }
         }
@@ -129,6 +226,10 @@ namespace HVR.Basis.Comms
             private T[] _array = Array.Empty<T>();
             private int _count;
             private bool _dirty;
+            private HashSet<T> _failed;
+
+            /// True once per registered item, so that an item which throws every frame is only logged once.
+            public bool IsFirstFailure(T item) => (_failed ??= new HashSet<T>()).Add(item);
 
             public void Add(T item)
             {
@@ -138,7 +239,9 @@ namespace HVR.Basis.Comms
 
             public void Remove(T item)
             {
-                if (_items.Remove(item)) _dirty = true;
+                if (!_items.Remove(item)) return;
+                _dirty = true;
+                _failed?.Remove(item);
             }
 
             public T[] Snapshot(out int count)

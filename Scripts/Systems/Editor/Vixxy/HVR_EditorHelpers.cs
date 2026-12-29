@@ -1,6 +1,8 @@
 ﻿using System;
 using System.Collections.Generic;
+using Basis.Scripts.BasisSdk.MeshRegions;
 using Basis.Scripts.BasisSdk;
+using HVR.Basis.Comms;
 using UnityEditor;
 using UnityEngine;
 
@@ -64,6 +66,12 @@ namespace HVR.Vixxy.Editor
             return results;
         }
 
+        /// The value of a number in a material. Unity stores those the shader declares as Integer separately from the others.
+        internal static float GetNumber(Material material, string propertyName)
+        {
+            return material.HasInteger(propertyName) ? material.GetInteger(propertyName) : material.GetFloat(propertyName);
+        }
+
         public static List<Transform> CollectAllNonEditorOnlyTransforms(BasisAvatar avatar)
         {
             return CollectAllNonEditorOnlyTransforms(avatar.transform);
@@ -117,7 +125,18 @@ namespace HVR.Vixxy.Editor
 
             var variant = (HVRVixxyPropertyVariant)propertySp.FindPropertyRelative(nameof(HVRVixxyPropertyBase.variant)).intValue;
             var propertyName = propertySp.FindPropertyRelative(nameof(HVRVixxyPropertyBase.propertyName)).stringValue;
-            if (variant == HVRVixxyPropertyVariant.BlendShape)
+            if (variant == HVRVixxyPropertyVariant.MeshRegion)
+            {
+                if (component is BasisMeshRegionSelector regions)
+                {
+                    var index = regions.IndexOfRegion(propertyName);
+                    if (index < 0) return false;
+                    regions.EnsureState();
+                    result = regions.regionVisible[index];
+                    return true;
+                }
+            }
+            else if (variant == HVRVixxyPropertyVariant.BlendShape)
             {
                 if (component is SkinnedMeshRenderer smr && smr.sharedMesh != null)
                 {
@@ -129,6 +148,11 @@ namespace HVR.Vixxy.Editor
                     }
                 }
             }
+            else if (variant == HVRVixxyPropertyVariant.Standard && HVRVixxyPropertyPath.Resolve(componentType, propertyName, out var path) == HVRVixxyPropertyBakeResult.Success
+                     && HVR_VixxyPermitted.IsPathPermitted(componentType, path))
+            {
+                return path.TryRead(component, out result);
+            }
             else if (variant == HVRVixxyPropertyVariant.MaterialProperty)
             {
                 if (component is Renderer renderer)
@@ -139,9 +163,8 @@ namespace HVR.Vixxy.Editor
                         if (sharedMaterial.HasProperty(propertyName))
                         {
                             if (vixxyProperty is HVRVixxyPropertyColor) { result = sharedMaterial.GetColor(propertyName); return true; }
-                            if (vixxyProperty is HVRVixxyPropertyColor32) { result = sharedMaterial.GetColor(propertyName); return true; }
                             if (vixxyProperty is HVRVixxyPropertyColorHDR) { result = sharedMaterial.GetColor(propertyName); return true; }
-                            if (vixxyProperty is HVRVixxyPropertyFloat) { result = sharedMaterial.GetFloat(propertyName); return true; }
+                            if (vixxyProperty is HVRVixxyPropertyFloat) { result = GetNumber(sharedMaterial, propertyName); return true; }
                             if (vixxyProperty is HVRVixxyPropertyInt) { result = sharedMaterial.GetInt(propertyName); return true; }
                             if (vixxyProperty is HVRVixxyPropertyVector4) { result = sharedMaterial.GetVector(propertyName); return true; }
                             if (vixxyProperty is HVRVixxyPropertyVector3) { result = sharedMaterial.GetVector(propertyName); return true; }

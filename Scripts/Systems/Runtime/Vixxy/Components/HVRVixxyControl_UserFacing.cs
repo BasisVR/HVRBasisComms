@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Linq;
 using System.Reflection;
 using HVR.Basis.Comms;
+using Basis.Scripts.LayeredControl;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
@@ -42,10 +43,6 @@ namespace HVR.Vixxy
 
         [SerializeField] internal HVRVixxyTransitionMode transition;
         [SerializeField] internal float transitionDuration = 0.5f;
-
-        /// If true, we only run the logic of this control if it's enabled. By default, this is false, so that users can put a toggle control
-        /// directly inside the component hierarchy that is being toggled OFF.
-        [SerializeField] internal bool onlyExecuteWhenEnabled = false;
     }
 
     [Serializable]
@@ -86,6 +83,44 @@ namespace HVR.Vixxy
         public ActivationThreshold threshold;
         public bool[] choices;
 
+        /// Per choice, from 0 to 1, how much this control decides the state of the object.
+        public float[] opacities;
+
+        /// True if every choice up to numberOfChoices has opacity 1 (a missing opacity counts as 1).
+        internal bool IsFullyOpaque(int numberOfChoices)
+        {
+            for (var i = 0; i < numberOfChoices; i++) if (OpacityOf(i) < 1f) return false;
+            return true;
+        }
+
+        /// True if the activation has an opacity above 0 for at least one choice.
+        internal bool HasAnyOpacity()
+        {
+            // No opacity data: every choice has the default opacity, 1.
+            if (opacities == null || opacities.Length == 0) return true;
+            foreach (var opacity in opacities)
+            {
+                if (opacity > 0f) return true;
+            }
+            return false;
+        }
+
+        internal float OpacityOf(int choiceIndex)
+        {
+            // A choice without opacity data has the default opacity, 1.
+            return opacities != null && choiceIndex >= 0 && choiceIndex < opacities.Length ? Mathf.Clamp01(opacities[choiceIndex]) : 1f;
+        }
+
+        /// One opacity per choice. New ones are 1 (opaque).
+        internal void EnsureOpacityCount(int count)
+        {
+            var previous = opacities?.Length ?? 0;
+            opacities ??= Array.Empty<float>();
+            if (opacities.Length != count) Array.Resize(ref opacities, count);
+            for (var i = previous; i < count; i++) opacities[i] = 1f; // New ones are opaque by default.
+        }
+
+        [NonSerialized] internal ControlLayer Layer; // Layer in the BasisLayeredControl of the avatar, once baked and registered
         [NonSerialized] internal bool IsApplicable;
         [NonSerialized] internal HVRVixxyActivationBakeResult BakeResult = HVRVixxyActivationBakeResult.WasNotEvaluated;
     }
@@ -140,7 +175,7 @@ namespace HVR.Vixxy
     {
         /// When the avatar loads, the value is always the default.
         DoNotRemember,
-        /// We remember the value for this address, only in this specific avatar. The name of the avatar is used to determine if it's the same avatar.
+        /// We remember the value for this address, only in this avatar. Uploads sharing a Content Group are the same avatar; without one, each upload is its own avatar.
         RememberInThisAvatar,
         /// We remember the value for this address, only across controls which share the same rememberTag value.
         RememberInThisTag,
@@ -159,6 +194,8 @@ namespace HVR.Vixxy
     public class HVRVixxyProperty<T> : HVRVixxyPropertyBase
     {
         public T[] choices = new T[2];
+
+        internal override Type WrittenType => typeof(T);
 
         public override bool ValidateBasedOnNumberOfChoices(int actualNumberOfChoices) => choices.Length >= actualNumberOfChoices;
 
@@ -182,11 +219,13 @@ namespace HVR.Vixxy
             }
 
             choices = newChoices;
+            PruneOpacities(actualNumberOfChoices);
         }
 
         public override void RemoveChoiceAtIndex(int choiceIndex)
         {
             choices = choices.Where((_, i) => i != choiceIndex).ToArray();
+            RemoveOpacityAt(choiceIndex);
         }
 
         public override void SwapChoiceIndices(int indexA, int indexB)
@@ -197,11 +236,12 @@ namespace HVR.Vixxy
             }
 
             (choices[indexA], choices[indexB]) = (choices[indexB], choices[indexA]);
+            SwapOpacities(indexA, indexB);
         }
 
-        public override object GetValueForChoice(int choice)
+        public override LayeredValue GetValueForChoice(int choice)
         {
-            return choices[choice];
+            return LayeredValue.From(choices[choice]);
         }
 
         public override List<Object> ListAssets()
@@ -237,40 +277,91 @@ namespace HVR.Vixxy
         public HVRVixxyPropertyVariant variant;
         public string propertyName;
 
+        /// Per choice, from 0 to 1, how much the control decides this property.
+        public float[] opacities;
+
+        internal float OpacityOf(int choiceIndex)
+        {
+            // A choice without opacity data has the default opacity, 1.
+            return opacities != null && choiceIndex >= 0 && choiceIndex < opacities.Length ? Mathf.Clamp01(opacities[choiceIndex]) : 1f;
+        }
+
+        /// True if every choice up to numberOfChoices has opacity 1 (a missing opacity counts as 1).
+        internal bool IsFullyOpaque(int numberOfChoices)
+        {
+            for (var i = 0; i < numberOfChoices; i++) if (OpacityOf(i) < 1f) return false;
+            return true;
+        }
+
+        /// True if the property has an opacity above 0 for at least one choice.
+        internal bool HasAnyOpacity()
+        {
+            // No opacity data: every choice has the default opacity, 1.
+            if (opacities == null || opacities.Length == 0) return true;
+            foreach (var opacity in opacities)
+            {
+                if (opacity > 0f) return true;
+            }
+            return false;
+        }
+
+        /// One opacity per choice. New ones are 1 (opaque).
+        internal void EnsureOpacityCount(int count)
+        {
+            var previous = opacities?.Length ?? 0;
+            opacities ??= Array.Empty<float>();
+            if (opacities.Length != count) Array.Resize(ref opacities, count);
+            for (var i = previous; i < count; i++) opacities[i] = 1f; // New ones are opaque by default.
+        }
+
+        /// Same as the values of the choices: new choices copy the last opacity.
+        protected void PruneOpacities(int actualNumberOfChoices)
+        {
+            var previous = opacities ?? Array.Empty<float>();
+            var result = new float[actualNumberOfChoices];
+            for (var i = 0; i < actualNumberOfChoices; i++)
+            {
+                if (i < previous.Length) result[i] = previous[i];
+                else result[i] = previous.Length > 0 ? previous[previous.Length - 1] : 1f;
+            }
+            opacities = result;
+        }
+
+        protected void RemoveOpacityAt(int choiceIndex)
+        {
+            if (opacities == null) return;
+            opacities = opacities.Where((_, i) => i != choiceIndex).ToArray();
+        }
+
+        protected void SwapOpacities(int indexA, int indexB)
+        {
+            if (opacities == null || indexA < 0 || indexA >= opacities.Length || indexB < 0 || indexB >= opacities.Length) return;
+            (opacities[indexA], opacities[indexB]) = (opacities[indexB], opacities[indexA]);
+        }
+
+        /// The type of what is written in the component.
+        internal virtual Type WrittenType => typeof(object);
+
         // Runtime only
         [NonSerialized] internal bool IsApplicable;
         [NonSerialized] internal HVRVixxyPropertyBakeResult BakeResult = HVRVixxyPropertyBakeResult.WasNotEvaluated;
         [NonSerialized] internal Type FoundType;
         [NonSerialized] internal List<Component> FoundComponents;
         [NonSerialized] internal HVRKindMarker KindMarker;
-        [NonSerialized] internal int ShaderMaterialProperty; // only relevant if HVRKindMarker is AffectsMaterialPropertyBlock
         [NonSerialized] internal FieldInfo FieldIfMarkedAsFieldAccess; // null if HVRKindMarker is not FieldAccess
+        [NonSerialized] internal Dictionary<Component, int> MeshRegionIndexOfComponent; // only relevant if HVRKindMarker is MeshRegionAccess
+        [NonSerialized] internal HVRVixxyPropertyPath Path; // null if HVRKindMarker is not PathAccess
         [NonSerialized] internal PropertyInfo TPropertyIfMarkedAsTPropertyAccess; // null if HVRKindMarker is not PropertyAccess
-        [NonSerialized] internal Dictionary<SkinnedMeshRenderer, int> SmrToBlendshapeIndex; // null if HVRKindMarker is not BlendShape
+        [NonSerialized] internal List<ControlLayer> Layers; // One per FoundComponents entry, same order; null until baked and registered
 
         public virtual bool ValidateBasedOnNumberOfChoices(int actualNumberOfChoices) => true;
         public virtual void PruneArrays(int actualNumberOfChoices) {}
         public virtual void RemoveChoiceAtIndex(int choiceIndex) {}
         public virtual void SwapChoiceIndices(int indexA, int indexB) {}
-        public virtual object CalculateLerpValue(float active01, int inactiveIndex, int activeIndex, float absoluteValue) { throw new NotImplementedException(); }
-        public virtual object GetValueForChoice(int choice) { throw new NotImplementedException(); }
-        public virtual void ApplyMaterialProperty(MaterialPropertyBlock materialPropertyBlock, object resolvedValue)
-        {
-            switch (resolvedValue)
-            {
-                case float lerpFloatValue: materialPropertyBlock.SetFloat(ShaderMaterialProperty, lerpFloatValue); break;
-                case Color lerpColorValue: materialPropertyBlock.SetColor(ShaderMaterialProperty, lerpColorValue); break;
-                case Vector4 lerpVector4Value: materialPropertyBlock.SetVector(ShaderMaterialProperty, lerpVector4Value); break;
-                case Vector3 lerpVector3Value: materialPropertyBlock.SetVector(ShaderMaterialProperty, lerpVector3Value); break;
-
-                // Unused, but we define them anyway:
-                case Vector2 lerpVector2Value: materialPropertyBlock.SetVector(ShaderMaterialProperty, lerpVector2Value); break;
-                case int lerpIntValue: materialPropertyBlock.SetInt(ShaderMaterialProperty, lerpIntValue); break;
-                case bool lerpBoolValue: materialPropertyBlock.SetFloat(ShaderMaterialProperty, lerpBoolValue ? 1f : 0f); break;
-                case Texture textureValue: materialPropertyBlock.SetTexture(ShaderMaterialProperty, textureValue); break;
-                case float[] lerpFloatArrayValue: materialPropertyBlock.SetFloatArray(ShaderMaterialProperty, lerpFloatArrayValue); break;
-            }
-        }
+        public virtual LayeredValue CalculateLerpValue(float active01, int inactiveIndex, int activeIndex, float absoluteValue) { throw new NotImplementedException(); }
+        public virtual LayeredValue GetValueForChoice(int choice) { throw new NotImplementedException(); }
+        /// Same, for the properties whose value also depends on the value of the control (see HVRVixxyPropertyString).
+        public virtual LayeredValue GetValueForChoice(int choice, float active01, float absoluteValue) => GetValueForChoice(choice);
         public virtual List<Object> ListAssets() { return new List<Object>(); }
     }
 
@@ -279,7 +370,9 @@ namespace HVR.Vixxy
     {
         Standard,
         MaterialProperty,
-        BlendShape
+        BlendShape,
+        /// A bool of a BasisMeshRegionSelector component: the visibility of one named region of a mesh. propertyName is the name of the region.
+        MeshRegion
     }
 
     interface IHVRVixxyProperty
@@ -289,18 +382,18 @@ namespace HVR.Vixxy
     [Serializable]
     public class HVRVixxyPropertyFloat : HVRVixxyProperty<float>
     {
-        public override object CalculateLerpValue(float active01, int inactiveIndex, int activeIndex, float absoluteValue)
+        public override LayeredValue CalculateLerpValue(float active01, int inactiveIndex, int activeIndex, float absoluteValue)
         {
-            return Mathf.Lerp(choices[inactiveIndex], choices[activeIndex], active01);
+            return LayeredValue.Of(Mathf.Lerp(choices[inactiveIndex], choices[activeIndex], active01));
         }
     }
 
     [Serializable]
     public class HVRVixxyPropertyInt : HVRVixxyProperty<int>
     {
-        public override object CalculateLerpValue(float active01, int inactiveIndex, int activeIndex, float absoluteValue)
+        public override LayeredValue CalculateLerpValue(float active01, int inactiveIndex, int activeIndex, float absoluteValue)
         {
-            return Mathf.RoundToInt(Mathf.Lerp(choices[inactiveIndex], choices[activeIndex], active01));
+            return LayeredValue.Of(Mathf.RoundToInt(Mathf.Lerp(choices[inactiveIndex], choices[activeIndex], active01)));
         }
     }
 
@@ -309,19 +402,19 @@ namespace HVR.Vixxy
     {
         public HVRVixxyPropertyVector4Interpolation interpolation;
 
-        public override object CalculateLerpValue(float active01, int inactiveIndex, int activeIndex, float absoluteValue)
+        public override LayeredValue CalculateLerpValue(float active01, int inactiveIndex, int activeIndex, float absoluteValue)
         {
             switch (interpolation)
             {
                 case HVRVixxyPropertyVector4Interpolation.Regular:
                 {
-                    return Vector4.Lerp(choices[inactiveIndex], choices[activeIndex], active01);
+                    return LayeredValue.Of(Vector4.Lerp(choices[inactiveIndex], choices[activeIndex], active01));
                 }
                 case HVRVixxyPropertyVector4Interpolation.VectorXYZSpherical:
                 {
                     var vector3 = Vector3.Slerp(choices[inactiveIndex], choices[activeIndex], active01);
                     var w = Mathf.Lerp(choices[inactiveIndex].w, choices[activeIndex].w, active01);
-                    return new Vector4(vector3.x, vector3.y, vector3.z, w);
+                    return LayeredValue.Of(new Vector4(vector3.x, vector3.y, vector3.z, w));
                 }
                 default: throw new ArgumentOutOfRangeException();
             }
@@ -333,14 +426,14 @@ namespace HVR.Vixxy
     {
         public HVRVixxyPropertyVector3Interpolation interpolation;
 
-        public override object CalculateLerpValue(float active01, int inactiveIndex, int activeIndex, float absoluteValue)
+        public override LayeredValue CalculateLerpValue(float active01, int inactiveIndex, int activeIndex, float absoluteValue)
         {
-            return interpolation switch
+            return LayeredValue.Of(interpolation switch
             {
                 HVRVixxyPropertyVector3Interpolation.Regular => Vector3.Lerp(choices[inactiveIndex], choices[activeIndex], active01),
                 HVRVixxyPropertyVector3Interpolation.Spherical => Vector3.Slerp(choices[inactiveIndex], choices[activeIndex], active01),
                 _ => throw new ArgumentOutOfRangeException()
-            };
+            });
         }
     }
 
@@ -349,9 +442,9 @@ namespace HVR.Vixxy
     {
         public float threshold;
 
-        public override object CalculateLerpValue(float active01, int inactiveIndex, int activeIndex, float absoluteValue)
+        public override LayeredValue CalculateLerpValue(float active01, int inactiveIndex, int activeIndex, float absoluteValue)
         {
-            return ApplyThresholdFunction(active01, inactiveIndex, activeIndex, threshold);
+            return LayeredValue.From(ApplyThresholdFunction(active01, inactiveIndex, activeIndex, threshold));
         }
     }
 
@@ -360,9 +453,9 @@ namespace HVR.Vixxy
     {
         public float threshold;
 
-        public override object CalculateLerpValue(float active01, int inactiveIndex, int activeIndex, float absoluteValue)
+        public override LayeredValue CalculateLerpValue(float active01, int inactiveIndex, int activeIndex, float absoluteValue)
         {
-            return ApplyThresholdFunction(active01, inactiveIndex, activeIndex, threshold);
+            return LayeredValue.From(ApplyThresholdFunction(active01, inactiveIndex, activeIndex, threshold));
         }
     }
 
@@ -371,9 +464,9 @@ namespace HVR.Vixxy
     {
         public float threshold;
 
-        public override object CalculateLerpValue(float active01, int inactiveIndex, int activeIndex, float absoluteValue)
+        public override LayeredValue CalculateLerpValue(float active01, int inactiveIndex, int activeIndex, float absoluteValue)
         {
-            return ApplyThresholdFunction(active01, inactiveIndex, activeIndex, threshold);
+            return LayeredValue.From(ApplyThresholdFunction(active01, inactiveIndex, activeIndex, threshold));
         }
     }
 
@@ -382,15 +475,16 @@ namespace HVR.Vixxy
     {
         public HVRVixxyPropertyColorInterpolation interpolation;
 
-        public override object CalculateLerpValue(float active01, int inactiveIndex, int activeIndex, float absoluteValue)
+        public override LayeredValue CalculateLerpValue(float active01, int inactiveIndex, int activeIndex, float absoluteValue)
         {
-            return interpolation == HVRVixxyPropertyColorInterpolation.Oklab
-                ? HVR_VixxyUtil.OklabLerp(choices[inactiveIndex], choices[activeIndex], active01)
-                : Color.Lerp(choices[inactiveIndex], choices[activeIndex], active01);
+            return LayeredValue.Of(interpolation == HVRVixxyPropertyColorInterpolation.Oklab
+                ? LayeredControlOkLab.Lerp(choices[inactiveIndex], choices[activeIndex], active01)
+                : Color.Lerp(choices[inactiveIndex], choices[activeIndex], active01));
         }
     }
 
-    /// LEGACY TYPE. This is to fix a serialization issue. Automatically converted to HVRVixxyPropertyColorHDR.
+    /// NOT SUPPORTED: this type was used by mistake for HDR colors until 2026-05-09, and is no longer applied. Use HVRVixxyPropertyColorHDR.
+    /// Do not remove it: existing avatars may still refer to it through SerializeReference.
     [Serializable] public class HVRVixxyPropertyColor32 : HVRVixxyProperty<Color32> { public HVRVixxyPropertyColorHDRInterpolation interpolation; }
 
     [Serializable]
@@ -398,16 +492,16 @@ namespace HVR.Vixxy
     {
         public HVRVixxyPropertyColorHDRInterpolation interpolation;
 
-        public override object CalculateLerpValue(float active01, int inactiveIndex, int activeIndex, float absoluteValue)
+        public override LayeredValue CalculateLerpValue(float active01, int inactiveIndex, int activeIndex, float absoluteValue)
         {
             var fromHDR = choices[inactiveIndex];
             var toHDR = choices[activeIndex];
 
             if (interpolation == HVRVixxyPropertyColorHDRInterpolation.OklabWhenPossible)
             {
-                if (HVR_VixxyUtil.IsBelowHDR(fromHDR) && HVR_VixxyUtil.IsBelowHDR(toHDR))
+                if (LayeredControlOkLab.IsBelowHDR(fromHDR) && LayeredControlOkLab.IsBelowHDR(toHDR))
                 {
-                    return HVR_VixxyUtil.OklabLerp(fromHDR, toHDR, active01);
+                    return LayeredValue.Of(LayeredControlOkLab.Lerp(fromHDR, toHDR, active01));
                 }
                 else
                 {
@@ -419,7 +513,7 @@ namespace HVR.Vixxy
                 }
             }
 
-            return Color.Lerp(fromHDR, toHDR, active01);
+            return LayeredValue.Of(Color.Lerp(fromHDR, toHDR, active01));
         }
     }
 
@@ -428,9 +522,9 @@ namespace HVR.Vixxy
     {
         public float threshold;
 
-        public override object CalculateLerpValue(float active01, int inactiveIndex, int activeIndex, float absoluteValue)
+        public override LayeredValue CalculateLerpValue(float active01, int inactiveIndex, int activeIndex, float absoluteValue)
         {
-            return ApplyThresholdFunction(active01, inactiveIndex, activeIndex, threshold);
+            return LayeredValue.From(ApplyThresholdFunction(active01, inactiveIndex, activeIndex, threshold));
         }
     }
 
@@ -439,16 +533,18 @@ namespace HVR.Vixxy
     {
         public HVRVixxyPropertyQuaternionInterpolation interpolation;
 
+        internal override Type WrittenType => typeof(Quaternion); // The choices are angles
+
         [NonSerialized] private bool _initialized;
         [NonSerialized] private Quaternion _a = Quaternion.identity;
         [NonSerialized] private Quaternion _b = Quaternion.identity;
 
-        public override object GetValueForChoice(int choice)
+        public override LayeredValue GetValueForChoice(int choice)
         {
-            return Quaternion.Euler(choices[choice]);
+            return LayeredValue.Of(Quaternion.Euler(choices[choice]));
         }
 
-        public override object CalculateLerpValue(float active01, int inactiveIndex, int activeIndex, float absoluteValue)
+        public override LayeredValue CalculateLerpValue(float active01, int inactiveIndex, int activeIndex, float absoluteValue)
         {
             if (interpolation == HVRVixxyPropertyQuaternionInterpolation.Spherical)
             {
@@ -457,12 +553,12 @@ namespace HVR.Vixxy
                     _a = Quaternion.Euler(choices[inactiveIndex]);
                     _b = Quaternion.Euler(choices[activeIndex]);
                 }
-                return Quaternion.Slerp(_a, _b, active01);
+                return LayeredValue.Of(Quaternion.Slerp(_a, _b, active01));
             }
             else // Euler
             {
                 // https://docs.unity3d.com/6000.4/Documentation/Manual/AnimationRotate.html#:~:text=if%20the%20rotation%20is%20greater%20than%20360%20degrees%2C%20the%20GameObject%20rotates%20fully
-                return Quaternion.Euler(Vector3.Lerp(choices[inactiveIndex], choices[activeIndex], active01));
+                return LayeredValue.Of(Quaternion.Euler(Vector3.Lerp(choices[inactiveIndex], choices[activeIndex], active01)));
             }
         }
     }
@@ -472,11 +568,27 @@ namespace HVR.Vixxy
     {
         public float threshold;
 
-        public override object CalculateLerpValue(float active01, int inactiveIndex, int activeIndex, float absoluteValue)
+        public override LayeredValue CalculateLerpValue(float active01, int inactiveIndex, int activeIndex, float absoluteValue)
         {
-            var result = ApplyThresholdFunction(active01, inactiveIndex, activeIndex, threshold);
+            return Format(ApplyThresholdFunction(active01, inactiveIndex, activeIndex, threshold), active01, absoluteValue);
+        }
 
-            return result != null ? string.Format(CultureInfo.InvariantCulture, result, absoluteValue, absoluteValue * 100f, active01) : null;
+        public override LayeredValue GetValueForChoice(int choice, float active01, float absoluteValue)
+        {
+            return Format(choices[choice], active01, absoluteValue);
+        }
+
+        private static LayeredValue Format(string result, float active01, float absoluteValue)
+        {
+            if (result == null) return LayeredValue.Of((string)null);
+            try
+            {
+                return LayeredValue.Of(string.Format(CultureInfo.InvariantCulture, result, absoluteValue, absoluteValue * 100f, active01));
+            }
+            catch (FormatException)
+            {
+                return LayeredValue.Of(result); // UGC rule: the text is written by the user, and may contain braces which are not a format.
+            }
         }
     }
 

@@ -20,6 +20,11 @@
         internal const string EverythingLabel = "Everything";
         internal const string JustPropertiesLabel = "Properties";
         internal const string MaterialLabel = "Material";
+        internal const string MaterialSlotsLabel = "Material Slots";
+        internal const string ConstraintWeightLabel = "Weight";
+        internal const string ConstraintSourceWeightLabel = "Weight of source";
+        internal const string MeshRegionsLabel = "Regions";
+        internal const string AddArbitraryRegionLabel = "Add region by name";
         internal const string MsgAvatarReadyNotApplied = "AvatarReady was not applied on the avatar of this component while we were listening.\nThis may be because this is a test scene and not a loaded avatar. If this isn't the case, this is a proper error.";
         internal const string MsgCannotEditInPlayMode = "Editing this component during Play Mode can lead to different visual and scene results than editing the component in Edit Mode.";
         internal const string MsgEverthingInContext = "All valid objects within the context of this control's orchestrator that contains these properties will be affected.";
@@ -49,17 +54,23 @@
         internal const string SmoothTowardsValueLabel = "Smooth towards value";
         internal const string AdvancedTransitionLabel = "Advanced Transition";
         internal const string TransitionDurationLabel = "Transition Duration (s)";
+        internal const string DefaultValueLabel = "Default value";
+        internal const string LayerOpacityTooltip = "Empty: off. Tick: on. Cyan diagonal: this control leaves it to the others for this choice. Click to cycle.";
         public const string CreateMenuLabel = "Create menu";
         public const string AddressesLabel = "Addresses";
         public const string VisemeLabel = "Viseme";
         public const string VoiceGainLabel = "Voice Gain";
         public const string MenuItemLabel = "Menu Item";
         public const string MenuItemNewGameObjectLabel = "Menu Item (new GameObject)";
+        public const string CalculateNewValuesLabel = "Calculate new values...";
         public const string FaceTrackingLabel = "Face Tracking";
         public const string EyeTrackingLabel = "Eye Tracking";
         public const string AddArbitraryBlendshapeLabel = "Add arbitrary blendshape";
         public const string AddLabel = "Add";
         public const string SampleValueFromSceneLabel = "Sample value from scene";
         public const string Measurements = "Measurements";
+        public const string AggregatorsLabel = "Calculated values";
+        public const string ControlsLabel = "Controls";
+        public const string ComponentCondition = "Component condition";
     }
 }

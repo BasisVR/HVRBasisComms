@@ -118,12 +118,12 @@ namespace HVR.Basis.Comms
         {
             if (_isWearer)
             {
-                _transmitter.NetworkMessageSend(new[] { NewNet_WearerReady }, DeliveryMethod.ReliableSequenced);
+                _transmitter.NetworkMessageSend(new[] { NewNet_WearerReady }, DeliveryMethod.ReliableOrdered);
                 _onResyncEveryoneRequested.Invoke();
             }
             else
             {
-                _transmitter.NetworkMessageSend(new[] { NewNet_RemoteRequestsInitialization }, DeliveryMethod.ReliableSequenced, new[] { _wearerNetId });
+                _transmitter.NetworkMessageSend(new[] { NewNet_RemoteRequestsInitialization }, DeliveryMethod.ReliableOrdered, new[] { _wearerNetId });
             }
         }
 

@@ -15,36 +15,36 @@ namespace HVR.Vixxy
     [AddComponentMenu("HVR.Basis/Comms/HVRVixxyOrchestrator")]
     public class HVRVixxyOrchestrator : MonoBehaviour
     {
-        // TODO:
-        // - Collect arriving data.
-        // - When data arrives, we mark the aggregators and the actuators of that data.
-        // - When all data arrived, and we're starting the update cycle, we wake up all aggregators of that data.
-
         [SerializeField] public Transform context; // Can be null. If it is null, the orchestrator *is* the context.
         [System.NonSerialized] public HVRVariableStore VariableStore;
 
-        private readonly HashSet<IHVRVixxyAggregator> _aggregatorsToUpdateThisTick = new();
         private readonly HashSet<IHVRVixxyActuator> _actuatorsWithFiltersToCheckThisTick = new();
         private readonly HashSet<IHVRVixxyActuator> _actuatorsToUpdateThisTick = new();
+        // Kept apart from the above: conditions are evaluated even on the ticks that this orchestrator skips, and the actuators which
+        // wait for the next tick must keep waiting. PassAddressUpdated would not schedule them a second time.
+        private readonly HashSet<IHVRVixxyActuator> _actuatorsChangedByConditions = new();
         private bool _anythingNeedsUpdating;
 
-        private readonly Dictionary<int, HashSet<IHVRVixxyAggregator>> _addressIdToAggregators = new();
+        private readonly List<HVRVixxyAggregatorCalculation> _aggregators = new(); // In the order they were registered, which is that of the hierarchy
+        private readonly List<HVRVixxyAggregatorCalculation> _aggregatorsInOrder = new(); // Each comes after the ones it depends on
+        private bool _aggregatorOrderNeedsUpdating;
+        private bool _anyAggregatorNeedsUpdating;
+        private int _listenersVersionOfAggregatorUse;
         private readonly Dictionary<int, HashSet<IHVRVixxyActuator>> _addressIdToActuators = new();
-        private readonly Dictionary<GameObject, MaterialPropertyBlock> _objectToMaterialPropertyBlock = new();
-        private readonly Dictionary<GameObject, Renderer> _objectToRenderer_mayContainNullObjects = new();
-        private readonly HashSet<GameObject> _stagedBlocks = new(); // FIXME: We should really just be binding tuples into _objectToMaterialPropertyBlock
-        private readonly Dictionary<Renderer, Material[]> _rendererToOriginalMaterials = new();
-        private readonly Dictionary<Renderer, Material[]> _rendererToInstancedMaterials = new();
+        // Priority of each control in this context: depth-first (pre-order) index in the hierarchy, the order of the Hierarchy window; earliest wins (lower is higher priority).
+        private readonly Dictionary<HVRVixxyControl, int> _controlPriority = new();
 
-        private readonly HashSet<IHVRVixxyAggregator> _workAggregators = new();
         private readonly HashSet<int> _addressesPassedSinceLastSimulate = new();
 
-        private readonly List<HVRVixxyToBeNetworked> _toBeNetworked = new();
+        private readonly HashSet<HVRComponentCondition> _componentConditions = new();
+
+        internal readonly List<HVRVixxyToBeNetworked> _toBeNetworked = new();
         private bool _needsReevaluateSystemAddresses;
 
         // Basis-specific
         private HVRBasisBuiltInAddresses _builtInAddressesNullable;
         private HashSet<int> _measurementAddressIds;
+        private HashSet<int> _computedAddressIds;
 
         /// Contrary to AcquisitionService, which only references data pertaining to the local user, implicit addresses can refer to data
         /// coming from other users to drive that the avatar of that user.
@@ -58,7 +58,7 @@ namespace HVR.Vixxy
         public void PassAddressUpdated(int addressId)
         {
             // This cannot be cached outside of this lambda (unless we're smart about it),
-            // as new aggregators and actuators may be added.
+            // as new actuators may be added.
             // Might need to add a baking phase so that we don't do a string lookup every time
             // (consider switching to an int lookup).
 
@@ -76,15 +76,8 @@ namespace HVR.Vixxy
                 return;
             }
 
-            // Iterated as concrete HashSets: this fires per changed address per frame, and going
+            // Iterated as a concrete HashSet: this fires per changed address per frame, and going
             // through IEnumerable boxes the set's struct enumerator to the heap each time.
-            if (_addressIdToAggregators.TryGetValue(addressId, out var aggregators))
-            {
-                foreach (var aggregator in aggregators)
-                {
-                    _aggregatorsToUpdateThisTick.Add(aggregator);
-                }
-            }
             if (_addressIdToActuators.TryGetValue(addressId, out var actuators))
             {
                 foreach (var actuator in actuators)
@@ -152,24 +145,36 @@ namespace HVR.Vixxy
             return false;
         }
 
+        private readonly HashSet<int> L_systemAddresses = new(); // is field due to PR guidelines
         internal void SimulateTick()
         {
-            if (!_anythingNeedsUpdating && !_needsReevaluateSystemAddresses && _actuatorsToUpdateThisTick.Count == 0 && _stagedBlocks.Count == 0) return;
+            if (MayAggregatorUseHaveChanged()) PassAggregatorChanged();
+            if (!_anythingNeedsUpdating && !_needsReevaluateSystemAddresses && _actuatorsToUpdateThisTick.Count == 0) return;
             if (ShouldSkipThisTick()) return;
 
+            UpdateAggregatorOrderAndUse(); // This may change which system addresses are needed
             if (_needsReevaluateSystemAddresses)
             {
-                var systemAddresses = _addressIdToActuators.Keys
-                    .Concat(_addressIdToAggregators.Keys)
-                    .Distinct()
-                    .Where(HVRAddress.IsSystemAddressId)
-                    .ToHashSet();
+                var systemAddresses = L_systemAddresses;
+                systemAddresses.Clear();
+                foreach (var addressId in _addressIdToActuators.Keys)
+                {
+                    if (HVRAddress.IsSystemAddressId(addressId)) systemAddresses.Add(addressId);
+                }
+                foreach (var aggregator in _aggregators)
+                {
+                    if (!aggregator.IsUsed) continue;
+                    foreach (var addressId in aggregator.InputIds)
+                    {
+                        if (HVRAddress.IsSystemAddressId(addressId)) systemAddresses.Add(addressId);
+                    }
+                }
 
                 if (systemAddresses.Count > 0 && _builtInAddressesNullable == null)
                 {
                     _builtInAddressesNullable = new HVRBasisBuiltInAddresses(HVRCommsUtil.GetComms(this), HVRCommsUtil.GetAvatar(this).IsOwnedLocally);
                 }
-                if (systemAddresses.Count > 0)
+                if (_builtInAddressesNullable != null)
                 {
                     _builtInAddressesNullable.DeclareAllRequired(systemAddresses);
                 }
@@ -186,30 +191,11 @@ namespace HVR.Vixxy
             if (!_anythingNeedsUpdating) return;
             _addressesPassedSinceLastSimulate.Clear();
 
-            // Randomness in the number of iteration cycles is an attempt to ensure we don't get implementation-specific
-            // behaviour that expects a specific number of cycles to happen.
-            var randomIterations = _aggregatorsToUpdateThisTick.Count > 0 ? UnityEngine.Random.Range(5, 10) : 0;
-            while (randomIterations > 0 && _aggregatorsToUpdateThisTick.Count > 0)
+            if (_anyAggregatorNeedsUpdating)
             {
-                randomIterations--;
-                // Starting a new cycle. Copied by hand — UnionWith between two HashSets still
-                // enumerates through IEnumerable and boxes the enumerator.
-                _workAggregators.Clear();
-                foreach (var aggregator in _aggregatorsToUpdateThisTick)
-                {
-                    _workAggregators.Add(aggregator);
-                }
-                _aggregatorsToUpdateThisTick.Clear();
-
-                foreach (var aggregator in _workAggregators)
-                {
-                    if (aggregator.TryAggregate(out var newAggregators, out var newActuators))
-                    {
-                        _aggregatorsToUpdateThisTick.UnionWith(newAggregators);
-                        if (newActuators is HashSet<IHVRVixxyActuator> actuatorSet) { foreach (var item in actuatorSet) _actuatorsToUpdateThisTick.Add(item); }
-                        else _actuatorsToUpdateThisTick.UnionWith(newActuators);
-                    }
-                }
+                SimulateAggregators();
+                // The results went through PassAddressUpdated. What is submitted from now on is for the next tick, and must not be ignored.
+                _addressesPassedSinceLastSimulate.Clear();
             }
 
             if (_actuatorsWithFiltersToCheckThisTick.Count > 0)
@@ -237,40 +223,194 @@ namespace HVR.Vixxy
                 }
             }
 
-            // Deck remaining aggregations for next frame. We already gave it a bunch of chances.
-            _anythingNeedsUpdating = _aggregatorsToUpdateThisTick.Count > 0 || _actuatorsWithFiltersToCheckThisTick.Count > 0;
+            _anythingNeedsUpdating = _anyAggregatorNeedsUpdating || _actuatorsWithFiltersToCheckThisTick.Count > 0;
 
             // TODO: Calculating the effective lerp value of an Actuator should probably be done in this step.
         }
 
-        /// Applies effects to GameObject and Components and sets MaterialPropertyBlock to renderers.
-        public void Apply()
+        private bool MayAggregatorUseHaveChanged()
         {
-            // TODO: It may be possible to do a reverse graph traversal, where we deny listening to addresses
-            // or processing aggregators if there are no actuators that listen to that data in the first place.
-            if (_actuatorsToUpdateThisTick.Count > 0)
-            {
-                foreach (var actuator in _actuatorsToUpdateThisTick)
-                {
-                    actuator.Actuate();
-                }
+            return _aggregators.Count > 0 && (_aggregatorOrderNeedsUpdating || VariableStore.ListenersVersion != _listenersVersionOfAggregatorUse);
+        }
 
-                _actuatorsToUpdateThisTick.Clear();
+        private void UpdateAggregatorOrderAndUse()
+        {
+            if (!MayAggregatorUseHaveChanged()) return;
+            if (_aggregatorOrderNeedsUpdating) SortAggregators();
+            FindUsedAggregators();
+        }
+
+        /// An aggregator is used when anything other than an aggregator listens to its result, or when an aggregator which is used needs it.
+        private void FindUsedAggregators()
+        {
+            _listenersVersionOfAggregatorUse = VariableStore.ListenersVersion;
+
+            // Aggregators listen to their inputs, and to their own output.
+            var aggregatorsListening = new Dictionary<int, int>();
+            foreach (var aggregator in _aggregators)
+            {
+                foreach (var addressId in new HashSet<int>(aggregator.InputIds) { aggregator.OutputId })
+                {
+                    aggregatorsListening.TryGetValue(addressId, out var count);
+                    aggregatorsListening[addressId] = count + 1;
+                }
             }
 
-            if (_stagedBlocks.Count > 0)
+            var neededByAggregators = new HashSet<int>();
+            var used = new HashSet<HVRVixxyAggregatorCalculation>();
+            // From last to first: the ones which need a result come after the one which computes it.
+            for (var i = _aggregatorsInOrder.Count - 1; i >= 0; i--)
             {
-                foreach (var stagedBlock in _stagedBlocks)
+                var aggregator = _aggregatorsInOrder[i];
+                var outputId = aggregator.OutputId;
+                if (!neededByAggregators.Contains(outputId) && VariableStore.GetListenersCount(outputId) <= aggregatorsListening[outputId]) continue;
+                used.Add(aggregator);
+                foreach (var inputId in aggregator.InputIds) neededByAggregators.Add(inputId);
+            }
+
+            foreach (var aggregator in _aggregators)
+            {
+                var isUsed = used.Contains(aggregator);
+                if (aggregator.IsUsed == isUsed) continue;
+                aggregator.IsUsed = isUsed;
+                NeedSystemAddressesOf(aggregator);
+                // The inputs may have changed while it was not used.
+                if (isUsed && aggregator.NeedsUpdate) PassAggregatorChanged();
+            }
+        }
+
+        /// Computes the aggregators of which an input changed, once each. The ones that nothing uses are left out. They are in order of dependency, so a result which is the input of
+        /// other aggregators reaches them in the same tick.
+        private void SimulateAggregators()
+        {
+            UpdateAggregatorOrderAndUse();
+
+            foreach (var aggregator in _aggregatorsInOrder)
+            {
+                // Submitting tells the aggregators and actuators which use the result, and any other component listening to that address.
+                if (aggregator.IsUsed && aggregator.NeedsUpdate && aggregator.TryUpdate()) VariableStore.Submit(aggregator.OutputId, aggregator.Result);
+            }
+
+            // Only true if one of them had its result changed by something else in the meantime.
+            _anyAggregatorNeedsUpdating = false;
+            foreach (var aggregator in _aggregatorsInOrder)
+            {
+                if (aggregator.IsUsed && aggregator.NeedsUpdate) _anyAggregatorNeedsUpdating = true;
+            }
+        }
+
+        private void SortAggregators()
+        {
+            _aggregatorOrderNeedsUpdating = false;
+
+            var loops = new List<HVRVixxyAggregatorCalculation>();
+            var sameOutputs = new List<HVRVixxyAggregatorCalculation>();
+            HVRVixxyAggregatorOrder.Sort(_aggregators, _aggregatorsInOrder, loops, sameOutputs);
+
+            foreach (var aggregator in _aggregatorsInOrder)
+            {
+                if (!aggregator.IsRefused) continue;
+                aggregator.IsRefused = false;
+                aggregator.SendResultAgain();
+            }
+            Refuse(loops, "their inputs depend on their own result, or on such a loop");
+            Refuse(sameOutputs, "another one already has the same output address");
+        }
+
+        private static void Refuse(List<HVRVixxyAggregatorCalculation> refused, string reason)
+        {
+            var names = new List<string>();
+            foreach (var aggregator in refused)
+            {
+                aggregator.IsRefused = true;
+                if (aggregator.RefusalLogged) continue;
+                aggregator.RefusalLogged = true;
+                names.Add(aggregator.name);
+            }
+            if (names.Count > 0) HVRLogging.StateError($"These calculated values are ignored, because {reason}: {string.Join(", ", names)}");
+        }
+
+        /// A failing actuator is logged once, not on every update.
+        private bool _actuatorFailureLogged;
+
+        /// Runs the actuators that need it. They set their layers in BasisLayeredControl, which applies them right after this (see HVRCommsUpdateDriver).
+        public void Apply() => ActuateAll(_actuatorsToUpdateThisTick);
+
+        private void ActuateAll(HashSet<IHVRVixxyActuator> actuators)
+        {
+            if (actuators.Count > 0)
+            {
+                foreach (var actuator in actuators)
                 {
-                    // No ContainsKey checks: The objects should always exist in the dictionaries. If they don't, it's a programming error.
-                    var stagedRenderer = _objectToRenderer_mayContainNullObjects[stagedBlock];
-                    if (stagedRenderer != null)
+                    try
                     {
-                        stagedRenderer.SetPropertyBlock(_objectToMaterialPropertyBlock[stagedBlock]);
+                        actuator.Actuate();
+                    }
+                    catch (System.Exception ex)
+                    {
+                        // One failing actuator must not prevent the others from running.
+                        if (_actuatorFailureLogged) continue;
+                        _actuatorFailureLogged = true;
+                        HVRLogging.StateError($"A Vixxy actuator failed: {ex}");
                     }
                 }
-                _stagedBlocks.Clear();
+
+                actuators.Clear();
             }
+        }
+
+        /// Called when a component condition changed the value of an actuator: it runs at the end of EvaluateComponentConditions, or on the
+        /// next tick if it has filters.
+        public void PassActuatorChanged(IHVRVixxyActuator actuator)
+        {
+            if (actuator.HasFilters())
+            {
+                _actuatorsWithFiltersToCheckThisTick.Add(actuator);
+                _anythingNeedsUpdating = true;
+            }
+            else
+            {
+                _actuatorsChangedByConditions.Add(actuator);
+            }
+        }
+
+        /// A failing condition is logged once, not on every frame (see HVRCommsUpdateDriver).
+        [System.NonSerialized] internal bool componentConditionFailureLogged;
+
+        internal void RegisterComponentCondition(HVRComponentCondition componentCondition)
+        {
+            componentCondition.BuildPriorities();
+            _componentConditions.Add(componentCondition);
+            // A control that registers late still gets the current result.
+            componentCondition.ResetNotification();
+        }
+
+        internal void UnregisterComponentCondition(HVRComponentCondition componentCondition)
+        {
+            // Another control on the same GameObject may still listen to it.
+            if (componentCondition != null && componentCondition.HasListeners) return;
+            _componentConditions.Remove(componentCondition);
+        }
+
+        /// Evaluates the component conditions.
+        /// Must run after BasisLayeredControl applied the layers, as the conditions read the visibility of objects.
+        /// The controls whose value changes are actuated right away, unless they have filters (those continue on the next tick).
+        /// Returns true if any control was actuated: the caller then applies BasisLayeredControl again and calls this again.
+        internal bool EvaluateComponentConditions()
+        {
+            // Checked every frame, not only after this orchestrator actuated something: the watched objects can also be shown or hidden
+            // by another avatar's or the scene's controls, by a parent being toggled, or by any other script. Only changes are notified.
+            if (_componentConditions.Count == 0) return false;
+
+            foreach (var componentCondition in _componentConditions)
+            {
+                if (componentCondition == null) continue;
+                componentCondition.Evaluate();
+            }
+
+            if (_actuatorsChangedByConditions.Count == 0) return false;
+            ActuateAll(_actuatorsChangedByConditions);
+            return true;
         }
 
         public HVRActuatorRegistrationToken RegisterActuator(int addressId, IHVRVixxyActuator actuator, ImplicitAddressUpdated implicitAddressUpdatedFn)
@@ -296,6 +436,12 @@ namespace HVR.Vixxy
             if (HVRAddress.IsSystemAddressId(addressId))
             {
                 _needsReevaluateSystemAddresses = true;
+            }
+
+            // It may have been computed before that actuator was there.
+            foreach (var aggregator in _aggregators)
+            {
+                if (aggregator.OutputId == addressId) aggregator.SendResultAgain();
             }
 
             return new HVRActuatorRegistrationToken
@@ -326,95 +472,90 @@ namespace HVR.Vixxy
             }
         }
 
-        public void RegisterAggregator(string address, IHVRVixxyAggregator actuator)
+        internal void RegisterAggregator(HVRVixxyAggregatorCalculation aggregator)
         {
-            RegisterAggregator(HVRAddress.AddressToId(address), actuator);
+            _aggregators.Add(aggregator);
+            _aggregatorOrderNeedsUpdating = true;
+            PassAggregatorChanged();
+
+            VariableStore.RegisterAddresses(aggregator.InputIds, aggregator.OnAddressUpdated);
+            VariableStore.RegisterAddresses(new[] { aggregator.OutputId }, aggregator.OnAddressUpdated);
+            NeedSystemAddressesOf(aggregator);
         }
 
-        public void RegisterAggregator(int addressId, IHVRVixxyAggregator actuator)
+        internal void UnregisterAggregator(HVRVixxyAggregatorCalculation aggregator)
         {
-            if (_addressIdToAggregators.TryGetValue(addressId, out var existingAggregators))
+            if (!_aggregators.Remove(aggregator)) return;
+            _aggregatorsInOrder.Remove(aggregator);
+            _aggregatorOrderNeedsUpdating = true;
+            PassAggregatorChanged(); // One that was refused may not be anymore
+
+            var isStillComputed = false;
+            foreach (var other in _aggregators) isStillComputed |= other.OutputId == aggregator.OutputId;
+            if (!isStillComputed) _computedAddressIds.Remove(aggregator.OutputId);
+
+            StopListening(aggregator);
+            NeedSystemAddressesOf(aggregator);
+        }
+
+        private void StopListening(HVRVixxyAggregatorCalculation aggregator)
+        {
+            VariableStore.UnregisterAddresses(aggregator.InputIds, aggregator.OnAddressUpdated);
+            VariableStore.UnregisterAddresses(new[] { aggregator.OutputId }, aggregator.OnAddressUpdated);
+        }
+
+        private void NeedSystemAddressesOf(HVRVixxyAggregatorCalculation aggregator)
+        {
+            foreach (var addressId in aggregator.InputIds)
             {
-                existingAggregators.Add(actuator);
+                if (HVRAddress.IsSystemAddressId(addressId)) _needsReevaluateSystemAddresses = true;
+            }
+        }
+
+        /// Called when an input of an aggregator changed: it is computed on the next tick.
+        internal void PassAggregatorChanged()
+        {
+            _anyAggregatorNeedsUpdating = true;
+            _anythingNeedsUpdating = true;
+        }
+
+        /// Priority of a control among the controls of this context, as a layer priority for BasisLayeredControl: its index in a
+        /// depth-first walk of the hierarchy, in the order of the Hierarchy window from top to bottom (several controls on one object: component order). Lower is higher priority, so the
+        /// earliest control in the hierarchy wins. Controls outside the walk get the lowest priority.
+        /// Toggles and property changes with an opacity below 1 (high priority) are above all the ones with all opacities at 1 (normal priority),
+        /// whatever their place in the hierarchy; see HVRVixxyControl.RegisterLayers. This overload gives the normal priority.
+        public int GetControlPriority(HVRVixxyControl control) => GetControlPriority(control, false);
+
+        public int GetControlPriority(HVRVixxyControl control, bool highPriority)
+        {
+            if (!_controlPriority.ContainsKey(control)) RebuildControlPriorities();
+            if (!_controlPriority.TryGetValue(control, out var priority)) return int.MaxValue / 2;
+            return highPriority ? priority : priority + NormalPriorityOffset;
+        }
+
+        /// Added to the priority number (so it lowers the priority) of what has normal priority. Larger than any number of controls.
+        private const int NormalPriorityOffset = 1 << 20;
+
+        private void RebuildControlPriorities()
+        {
+            _controlPriority.Clear();
+            var index = 0;
+            var controls = new List<HVRVixxyControl>();
+            if (context != null)
+            {
+                Visit(context);
             }
             else
             {
-                var newAggregators = new HashSet<IHVRVixxyAggregator> { actuator };
-                _addressIdToAggregators.Add(addressId, newAggregators);
+                // The orchestrator of a scene is its own context, with no children: the controls are anywhere in its scene.
+                foreach (var root in gameObject.scene.GetRootGameObjects()) Visit(root.transform);
             }
 
-            // When an aggregator is added, it is scheduled to be updated for initialization purposes.
-            _anythingNeedsUpdating = true;
-            _addressesPassedSinceLastSimulate.Remove(addressId);
-            _aggregatorsToUpdateThisTick.Add(actuator);
-        }
-
-        public void UnregisterAggregator(string address, IHVRVixxyAggregator aggregator)
-        {
-            UnregisterAggregator(HVRAddress.AddressToId(address), aggregator);
-        }
-
-        public void UnregisterAggregator(int addressId, IHVRVixxyAggregator aggregator)
-        {
-            if (_addressIdToAggregators.TryGetValue(addressId, out var existingActuator))
+            void Visit(Transform current)
             {
-                existingActuator.Remove(aggregator);
-                if (existingActuator.Count == 0)
-                {
-                    _addressIdToAggregators.Remove(addressId);
-                }
-            }
-        }
-
-        /// Inform the orchestrator that the object will need a material property block assigned to it.
-        /// If this object does not have a Renderer component, it is not considered to be an error.
-        public void RequireMaterialPropertyBlock(GameObject bakedObject)
-        {
-            if (!_objectToMaterialPropertyBlock.ContainsKey(bakedObject))
-            {
-                _objectToMaterialPropertyBlock.Add(bakedObject, new MaterialPropertyBlock());
-                _objectToRenderer_mayContainNullObjects.Add(bakedObject, bakedObject.TryGetComponent<Renderer>(out var result) ? result : null);
-            }
-        }
-
-        /// Obtain the material property block for the object.
-        public MaterialPropertyBlock GetMaterialPropertyBlockForBakedObject(GameObject bakedObject)
-        {
-            // If the key doesn't exist, it is a programming error. Callers should only call GetMaterialPropertyBlockFor
-            // if that subject is guaranteed to have a MaterialPropertyBlock declared, as it is required by Awake.
-            // (Live edits not currently supported)
-            if (!_objectToMaterialPropertyBlock.TryGetValue(bakedObject, out var block))
-            {
-                // DEFENSIVE for live edits only. This condition should not be entered by design.
-                HVR_VixxyUtil.LogUnusual(this, "A MaterialPropertyBlock object was not found. This is either a programming error, or the user is currently doing a live edit," +
-                                       " and MaterialPropertyBlock are not normally cached if the control did not previously make use of materials. We will create one," +
-                                       " however, if this wasn't a live edit, then it needs fixing.");
-                block = new MaterialPropertyBlock();
-                _objectToMaterialPropertyBlock.Add(bakedObject, block);
-                _objectToRenderer_mayContainNullObjects.Add(bakedObject, bakedObject.TryGetComponent<Renderer>(out var result) ? result : null);
-            }
-
-            return block;
-        }
-
-        /// Inform the orchestrator that the material property block needs to be applied on the object.
-        public void StagePropertyBlock(GameObject bakedObject)
-        {
-            _stagedBlocks.Add(bakedObject);
-        }
-
-        public void SetMaterialTexture(GameObject bakedObject, int propertyId, Texture texture)
-        {
-            if (!_objectToRenderer_mayContainNullObjects.TryGetValue(bakedObject, out var renderer) || renderer == null) return;
-            if (!_rendererToInstancedMaterials.TryGetValue(renderer, out var materials))
-            {
-                _rendererToOriginalMaterials.Add(renderer, renderer.sharedMaterials);
-                materials = renderer.materials;
-                _rendererToInstancedMaterials.Add(renderer, materials);
-            }
-            foreach (var material in materials)
-            {
-                if (material != null) material.SetTexture(propertyId, texture);
+                current.GetComponents(controls);
+                foreach (var control in controls) _controlPriority[control] = index++;
+                for (var i = 0; i < current.childCount; i++) Visit(current.GetChild(i));
             }
         }
 
@@ -425,6 +566,51 @@ namespace HVR.Vixxy
                 .ToHashSet();
 
             return _measurementAddressIds.Contains(addressId);
+        }
+
+        /// True if the value of that address is the result of an aggregator, including the aggregators which are not initialized yet.
+        internal bool IsComputedAddress(int addressId)
+        {
+            if (_computedAddressIds == null)
+            {
+                _computedAddressIds = new HashSet<int>();
+                foreach (var aggregator in Context().GetComponentsInChildren<HVRVixxyAggregator>(true))
+                {
+                    foreach (var variable in aggregator.variables)
+                    {
+                        if (variable.output.TryResolvePath(out var path)) _computedAddressIds.Add(HVRAddress.AddressToId(path));
+                    }
+                }
+            }
+
+            return _computedAddressIds.Contains(addressId);
+        }
+
+        internal void AddComputedAddress(int addressId)
+        {
+            IsComputedAddress(addressId); // Finds the others first
+            _computedAddressIds.Add(addressId);
+        }
+
+        /// The range of an address that something uses without needing it to be networked.
+        private readonly Dictionary<int, (float min, float max)> _rangesIfNetworked = new();
+
+        /// Does not make that address networked. If something else does, whether before or after this, then the range includes this one.
+        internal void RequireRangeIfNetworked(int addressId, float min, float max)
+        {
+            if (_rangesIfNetworked.TryGetValue(addressId, out var other))
+            {
+                min = Mathf.Min(min, other.min);
+                max = Mathf.Max(max, other.max);
+            }
+            _rangesIfNetworked[addressId] = (min, max);
+
+            foreach (var existing in _toBeNetworked)
+            {
+                if (existing.addressId != addressId) continue;
+                existing.min = Mathf.Min(existing.min, min);
+                existing.max = Mathf.Max(existing.max, max);
+            }
         }
 
         public void RequireNetworked(int addressId, HVRVixxyNetworkingType networkingType, float defaultValue, float min, float max)
@@ -447,6 +633,12 @@ namespace HVR.Vixxy
                     }
                     return;
                 }
+            }
+
+            if (_rangesIfNetworked.TryGetValue(addressId, out var range))
+            {
+                min = Mathf.Min(min, range.min);
+                max = Mathf.Max(max, range.max);
             }
 
             _toBeNetworked.Add(new HVRVixxyToBeNetworked
@@ -482,16 +674,10 @@ namespace HVR.Vixxy
             {
                 _builtInAddressesNullable.Destroy();
             }
-            foreach (var pair in _rendererToInstancedMaterials)
-            {
-                if (pair.Key != null) pair.Key.sharedMaterials = _rendererToOriginalMaterials[pair.Key];
-                foreach (var material in pair.Value)
-                {
-                    if (material != null) Destroy(material);
-                }
-            }
-            _rendererToInstancedMaterials.Clear();
-            _rendererToOriginalMaterials.Clear();
+            // The store of the wearer outlives the avatar. An aggregator on an object which was never active is not told that it is destroyed.
+            foreach (var aggregator in _aggregators) StopListening(aggregator);
+            _aggregators.Clear();
+            _aggregatorsInOrder.Clear();
             HVRVixxyPersistentStore.FlushNow();
         }
     }

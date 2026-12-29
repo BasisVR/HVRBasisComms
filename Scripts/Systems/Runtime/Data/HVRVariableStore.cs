@@ -9,9 +9,13 @@ namespace HVR.Basis.Comms
 
         internal readonly Dictionary<int, ListenerState> _addressIdToListenerState = new();
 
+        /// Changes whenever something starts or stops listening to an address.
+        internal int ListenersVersion { get; private set; }
+
         public void Submit(int addressId, float value)
         {
             if (addressId == 0) throw new IndexOutOfRangeException("Address cannot be zero, this may indicate an initialization issue.");
+            if (float.IsNaN(value)) return; // It can come from OSC or from other users, and would spread to everything calculated from it.
 
             if (_addressIdToListenerState.TryGetValue(addressId, out var listenerState))
             {
@@ -31,6 +35,7 @@ namespace HVR.Basis.Comms
         public void SubmitOrDefineDefaultValue(int addressId, float value)
         {
             if (addressId == 0) throw new IndexOutOfRangeException("Address cannot be zero, this may indicate an initialization issue.");
+            if (float.IsNaN(value)) return; // It can come from OSC or from other users, and would spread to everything calculated from it.
 
             if (_addressIdToListenerState.TryGetValue(addressId, out var listenerState))
             {
@@ -48,6 +53,7 @@ namespace HVR.Basis.Comms
 
         public void RegisterAddresses(int[] addressIds, AddressUpdated onAddressUpdated)
         {
+            ListenersVersion++;
             foreach (var addressId in addressIds)
             {
                 _addressIdToListenerState.TryAdd(addressId, new ListenerState());
@@ -60,6 +66,7 @@ namespace HVR.Basis.Comms
 
         public void UnregisterAddresses(int[] addressIds, AddressUpdated onAddressUpdated)
         {
+            ListenersVersion++;
             foreach (var addressId in addressIds)
             {
                 if (_addressIdToListenerState.TryGetValue(addressId, out var listenerState))
@@ -67,6 +74,11 @@ namespace HVR.Basis.Comms
                     listenerState.OnAddressUpdated -= onAddressUpdated;
                 }
             }
+        }
+
+        internal int GetListenersCount(int addressId)
+        {
+            return _addressIdToListenerState.TryGetValue(addressId, out var listenerState) ? listenerState.GetListenersCount() : 0;
         }
 
         public float GetValue(int addressId)

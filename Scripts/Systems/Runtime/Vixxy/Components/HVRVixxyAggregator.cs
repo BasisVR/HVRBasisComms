@@ -1,95 +1,76 @@
-﻿using UnityEngine;
+using System;
+using HVR.Basis.Comms;
+using HVR.Basis.Comms.HVRUtility;
+using UnityEngine;
 
 namespace HVR.Vixxy
 {
-    [AddComponentMenu("HVR.Basis/Comms/HVRVixxyAggregator")]
-    public class HVRVixxyAggregator : MonoBehaviour
-        // , IHVRVixxyAggregator
+    /// Computes new values from other addresses, by applying steps from top to bottom. Everyone computes the results by
+    /// themselves: the inputs are networked, the results are not.
+    [HelpURL("https://docs.hai-vr.dev/docs/basis/avatar-customization/calculate-new-values")]
+    [AddComponentMenu("HVR.Basis/HVR Calculate New Values")]
+    public class HVRVixxyAggregator : MonoBehaviour, IHVRInitializable
     {
-#if HVR_AGGREGATOR_IS_AVAILABLE
-        [SerializeField] private string addressA;
-        [SerializeField] private string addressB;
-        [SerializeField] private string outputAddress;
-        public HVRVixxyOrchestrator orchestrator;
+        [SerializeField] internal HVRVixxyAggregatorVariable[] variables = { new HVRVixxyAggregatorVariable() };
 
-        private readonly HashSet<HVRVixxyAggregator> _transformerResult = new();
-        private readonly HashSet<IHVRVixxyActuator> _actuatorResult = new();
-
-        private int _addressIdA;
-        private int _addressIdB;
-        private int _outputAddressId;
-        private float _activeResult = float.MinValue;
-        private bool _hasNeverBeenAggregated = true;
-
-        // FIXME: We need some way to initialize those values. It's probably the job of the orchestrator to do this.
-        private float a = 0f;
-        private float b = 0f;
+        [NonSerialized] internal HVRVixxyOrchestrator orchestrator;
+        [NonSerialized] internal bool IsInitialized;
+        /// One for each value, once initialized.
+        [NonSerialized] internal HVRVixxyAggregatorCalculation[] Calculations = Array.Empty<HVRVixxyAggregatorCalculation>();
 
         private void Awake()
         {
-            _addressIdA = HVRAddress.AddressToId(addressA);
-            _addressIdB = HVRAddress.AddressToId(addressB);
-            _outputAddressId = HVRAddress.AddressToId(outputAddress);
-
-            if (string.IsNullOrEmpty(addressA) || string.IsNullOrEmpty(addressB) || string.IsNullOrEmpty(outputAddress))
-            {
-                HVR_VixxyUtil.LogUnusual(this, $"{nameof(HVRVixxyAggregator)} actuator named \"{name}\" has some missing addresses. It will be disabled.");
-                enabled = false;
-            }
+            // Without an avatar, nothing else calls this, same as controls.
+            if (!IsInitialized && HVRCommsUtil.GetAvatar(this) == null) OnHVRAvatarReady(false);
         }
 
-        private void OnEnable()
+        public void OnHVRAvatarReady(bool isWearer)
         {
-            orchestrator.RegisterAggregator(_addressIdA, this);
-            orchestrator.RegisterAggregator(_addressIdB, this);
-            // FIXME: Address registration should be inside the orchestrator
-            // acquisitionService.RegisterAddresses(new []{ _addressIdA, _addressIdB }, OnAddressUpdated);
+            Unregister();
+            orchestrator = VixxySetup.EnsureInitialized(this, isWearer);
+            IsInitialized = true;
+            Register();
         }
 
-        private void OnDisable()
+        public void OnHVRReadyBothAvatarAndNetwork(bool isWearer)
         {
-            orchestrator.UnregisterAggregator(_addressIdA, this);
-            orchestrator.UnregisterAggregator(_addressIdB, this);
-            // FIXME: Address registration should be inside the orchestrator
-            // acquisitionService.UnregisterAddresses(new []{ _addressIdA, _addressIdB }, OnAddressUpdated);
+            orchestrator.SignalHVRReadyBothAvatarAndNetwork(isWearer);
         }
 
-        private void OnAddressUpdated(int inputAddressId, float value)
+        private void OnDestroy()
         {
-            if (inputAddressId == _addressIdA)
-            {
-                a = value;
-            }
-            else if (inputAddressId == _addressIdB)
-            {
-                b = value;
-            }
-            else return;
-
-            orchestrator.PassAddressUpdated(inputAddressId);
+            Unregister();
         }
 
-        public bool TryAggregate(out IEnumerable<IHVRVixxyAggregator> aggregators, out IEnumerable<IHVRVixxyActuator> actuators)
+        /// Called by the Editor when a serialized property changes due to live edits. This is not to be invoked by anything else.
+        internal void DebugOnly_ReBake()
         {
-            var result = a * b;
-
-            aggregators = _transformerResult;
-            actuators = _actuatorResult;
-
-            if (_hasNeverBeenAggregated || !Mathf.Approximately(_activeResult, result))
-            {
-                // First aggregation is always considered a successful aggregation, for initialization purposes.
-                _hasNeverBeenAggregated = false;
-                _activeResult = result;
-
-                orchestrator.ProvideValue(_outputAddressId, result);
-
-                return true;
-            }
-
-            // Even if an input changes, if the output doesn't change, then it will not result in a change on the actuators.
-            return false;
+            if (!IsInitialized) return;
+            Unregister();
+            Register();
         }
-#endif
+
+        private void Register()
+        {
+            variables ??= Array.Empty<HVRVixxyAggregatorVariable>();
+
+            var previous = Calculations;
+            Calculations = new HVRVixxyAggregatorCalculation[variables.Length];
+            for (var i = 0; i < variables.Length; i++)
+            {
+                var calculation = new HVRVixxyAggregatorCalculation(this, variables[i], orchestrator);
+                Calculations[i] = calculation;
+                foreach (var old in previous) if (old.OutputId == calculation.OutputId) calculation.RefusalLogged |= old.RefusalLogged;
+                // All of them have to be known first: a value may use one that is below it.
+                if (calculation.HasOutput) orchestrator.AddComputedAddress(calculation.OutputId);
+                else HVR_VixxyUtil.LogUnusual(this, $"Value {i + 1} of \"{name}\" has no output address. It does nothing.");
+            }
+            foreach (var calculation in Calculations) if (calculation.HasOutput) calculation.Register();
+        }
+
+        private void Unregister()
+        {
+            foreach (var calculation in Calculations) calculation.Unregister();
+        }
     }
 }
