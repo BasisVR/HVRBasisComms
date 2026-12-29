@@ -57,6 +57,54 @@ namespace HVR.Basis.Comms.Tests
             Assert.AreEqual(5f, Measured("Value"), 1e-3f);
         }
 
+        // ---------- custom space ----------
+
+        [Test]
+        public void Distance_InACustomSpace()
+        {
+            _measure.measurementType = HVRMeasureType.Distance;
+            UseCustomSpaceTwiceAsLarge();
+            _target.position = Vector3.right * 4f;
+            Assert.AreEqual(2f, Measured("Value"), 1e-4f);
+        }
+
+        [Test]
+        public void Raycast_InACustomSpace()
+        {
+            _measure.measurementType = HVRMeasureType.Raycast;
+            _measure.target = null;
+            _measure.raycastDirection = Vector3.forward;
+            _measure.raycastMaximumDistance = 10f;
+            UseCustomSpaceTwiceAsLarge();
+            _source.position = Vector3.up * 500f; // Away from anything else
+            var wall = New("Wall", null);
+            wall.transform.position = new Vector3(0f, 500f, 4.5f);
+            wall.AddComponent<BoxCollider>();
+            Physics.SyncTransforms();
+            Assert.AreEqual(2f, Measured("Value"), 1e-3f);
+        }
+
+        [TestCase(HVRMeasureType.Distance, true)]
+        [TestCase(HVRMeasureType.Speed, true)]
+        [TestCase(HVRMeasureType.Raycast, true)]
+        [TestCase(HVRMeasureType.Angle, false)]
+        [TestCase(HVRMeasureType.RotationDifference, false)]
+        public void TheCustomSpace_IsOnlyKeptWhereItMatters(HVRMeasureType type, bool kept)
+        {
+            _measure.measurementType = type;
+            UseCustomSpaceTwiceAsLarge();
+            _measure.PruneUnusedReferences();
+            Assert.AreEqual(kept, _measure.spaceReference != null);
+        }
+
+        private void UseCustomSpaceTwiceAsLarge()
+        {
+            var space = New("Space", _avatar.transform).transform;
+            space.localScale = Vector3.one * 2f;
+            _measure.space = HVRMeasureSpace.Custom;
+            _measure.spaceReference = space;
+        }
+
         [Test]
         public void Angle_BetweenTwoTargets()
         {

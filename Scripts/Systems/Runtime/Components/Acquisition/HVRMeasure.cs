@@ -67,7 +67,7 @@ namespace HVR.Basis.Comms
                 spaceReference = null;
             }
 
-            if (measurementType != HVRMeasureType.Angle && measurementType != HVRMeasureType.RotationDifference)
+            if (measurementType == HVRMeasureType.Angle || measurementType == HVRMeasureType.RotationDifference)
             {
                 // Angles do not differ based on space.
                 spaceReference = null;

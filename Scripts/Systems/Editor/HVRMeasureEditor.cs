@@ -95,7 +95,7 @@ namespace HVR.Basis.Comms.Editor
                 EditorGUILayout.PropertyField(serializedObject.FindProperty(nameof(HVRMeasure.target)));
             }
 
-            if (my.measurementType != HVRMeasureType.Angle || my.measurementType != HVRMeasureType.RotationDifference)
+            if (my.measurementType != HVRMeasureType.Angle && my.measurementType != HVRMeasureType.RotationDifference)
             {
                 EditorGUILayout.PropertyField(serializedObject.FindProperty(nameof(HVRMeasure.space)));
                 if (my.space == HVRMeasureSpace.Custom)
