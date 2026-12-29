@@ -49,6 +49,7 @@ Fixes:
 - Fix too many addresses could be sent at high frequency. No more than 240 addresses are now sent at high frequency per avatar; the others stay at low frequency.
 - Fix changes to the networked variables could be lost on bad connections.
 - Fix a large number of high frequency variables was failing to be sent.
+- Fix empty network updates were stalling the interpolation of values received from other users.
 - Fix colors using Oklab interpolation were too dark, even when fully on one choice. They now match the colors picked in the choices.
 - Fix HVRMeasure was ignoring the Custom space when measuring a distance, a speed or a raycast, and used world space instead.
 - Fix the inspector of Vixxy controls was offering networking options for the output of a HVR Measure, which is never networked.

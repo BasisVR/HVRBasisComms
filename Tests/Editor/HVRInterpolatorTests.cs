@@ -12,6 +12,41 @@ namespace HVR.Basis.Comms.Tests
         }
 
         [Test]
+        public void It_should_move_past_an_empty_snapshot_over_several_frames()
+        {
+            // Given
+            var sut = new HVRInterpolator(false);
+            sut.Add(new HVRInterpolationSnapshot { deltaTime = 1f, addressIdsToValues = new() });
+            sut.Add(new HVRInterpolationSnapshot { deltaTime = 1f, addressIdsToValues = new() { { 2, 3f } } });
+
+            // When
+            var during = new Dictionary<int, float>(sut.Advance(0.5f, NewDict()));
+            var result = sut.Advance(0.75f, NewDict());
+
+            // Then
+            Assert.AreEqual(0, during.Count);
+            Assert.AreEqual(3f, result[2]);
+        }
+
+        [Test]
+        public void It_should_move_past_a_snapshot_emptied_by_forgetting_an_address()
+        {
+            // Given
+            var sut = new HVRInterpolator(false);
+            sut.Add(new HVRInterpolationSnapshot { deltaTime = 1f, addressIdsToValues = new() { { 4, 5f } } });
+            sut.Advance(0.25f, NewDict());
+            sut.Forget(4);
+            sut.Add(new HVRInterpolationSnapshot { deltaTime = 1f, addressIdsToValues = new() { { 2, 3f } } });
+
+            // When
+            sut.Advance(0.5f, NewDict());
+            var result = sut.Advance(0.5f, NewDict());
+
+            // Then
+            Assert.AreEqual(3f, result[2]);
+        }
+
+        [Test]
         public void It_should_drop_queued_and_remembered_values_of_a_forgotten_address()
         {
             // Given

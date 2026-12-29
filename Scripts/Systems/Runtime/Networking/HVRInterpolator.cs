@@ -136,11 +136,6 @@ namespace HVR.Basis.Comms
                 }
             }
 
-            if (results.Count == 0)
-            {
-                _advanced = 0f;
-            }
-
             return results;
         }
 
