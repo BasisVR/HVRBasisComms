@@ -42,6 +42,7 @@ Modifications in existing HVR.Basis systems:
 - Material properties are no longer changed using a MaterialPropertyBlock. They are now changed on material instances that belong to the renderer.
 - Vixxy controls no longer depend on their own enabled state, or the active state of their GameObject and its parents.
 - Vixxy controls whose address is the output of a calculated value are not networked, and their default value is not used.
+- "Remember In This Avatar" now applies to all uploads of an avatar sharing the same Content Group. Existing saves are carried over to the group when the upload which made them is worn.
 
 ## 2025-05-21
 

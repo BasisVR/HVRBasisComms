@@ -65,10 +65,65 @@ namespace HVR.Basis.Comms
             }
             else
             {
-                if (_values.TryGetValue(key, out var existing) && Mathf.Approximately(existing, value)) return;
-                _values[key] = value;
+                Write(key, value);
+                return;
             }
 
+            MarkDirty();
+        }
+
+        /// Keys of a value remembered in "this avatar". Uploads sharing a content group are the same avatar.<br/>
+        /// Without a content group, the only key is the one of this specific upload.
+        internal static bool TryResolveAvatarKeys(string avatarUniqueId, string contentGroupId, string address, out string key, out string legacyKey)
+        {
+            var uploadKey = string.IsNullOrEmpty(avatarUniqueId) ? null : $"avatar:{avatarUniqueId}|{address}";
+            if (string.IsNullOrWhiteSpace(contentGroupId))
+            {
+                key = uploadKey;
+                legacyKey = null;
+            }
+            else
+            {
+                key = $"group:{contentGroupId.Trim().ToLowerInvariant()}|{address}";
+                legacyKey = uploadKey;
+            }
+            return key != null;
+        }
+
+        /// A value which was only saved under legacyKey is copied to key, so that the other uploads of the group find it.
+        internal static bool TryRestore(string key, string legacyKey, out float value)
+        {
+            if (TryGet(key, out value)) return true;
+            if (!TryGet(legacyKey, out value)) return false;
+
+            Write(key, value);
+            return true;
+        }
+
+        internal static void Save(string key, string legacyKey, float value, float defaultValue)
+        {
+            if (legacyKey == null)
+            {
+                Set(key, value, defaultValue);
+                return;
+            }
+
+            // The group keeps default values: without an entry, the old save of another upload would be restored.
+            Write(key, value);
+            // Kept up to date for clients which don't know about content groups.
+            Set(legacyKey, value, defaultValue);
+        }
+
+        private static void Write(string key, float value)
+        {
+            EnsureLoaded();
+            if (_values.TryGetValue(key, out var existing) && Mathf.Approximately(existing, value)) return;
+            _values[key] = value;
+            MarkDirty();
+        }
+
+        private static void MarkDirty()
+        {
             _dirty = true;
             _flushAtRealtime = Time.realtimeSinceStartup + FlushDebounceSeconds;
         }

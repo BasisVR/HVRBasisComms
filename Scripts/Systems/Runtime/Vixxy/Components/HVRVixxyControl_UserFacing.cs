@@ -175,7 +175,7 @@ namespace HVR.Vixxy
     {
         /// When the avatar loads, the value is always the default.
         DoNotRemember,
-        /// We remember the value for this address, only in this specific avatar. The name of the avatar is used to determine if it's the same avatar.
+        /// We remember the value for this address, only in this avatar. Uploads sharing a Content Group are the same avatar; without one, each upload is its own avatar.
         RememberInThisAvatar,
         /// We remember the value for this address, only across controls which share the same rememberTag value.
         RememberInThisTag,

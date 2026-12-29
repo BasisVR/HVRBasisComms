@@ -74,7 +74,7 @@ namespace HVR.Vixxy
             if (control == null) yield break;
 
             var saved = 0f;
-            var found = TryResolvePersistenceKey(out var key) && HVRVixxyPersistentStore.TryGet(key, out saved);
+            var found = TryResolvePersistenceKey(out var key, out var legacyKey) && HVRVixxyPersistentStore.TryRestore(key, legacyKey, out saved);
             if (found)
             {
                 _value = saved;
@@ -83,9 +83,11 @@ namespace HVR.Vixxy
             }
         }
 
-        private bool TryResolvePersistenceKey(out string key)
+        /// legacyKey is only set when key is shared by a content group: it is the key of this specific upload.
+        private bool TryResolvePersistenceKey(out string key, out string legacyKey)
         {
             key = null;
+            legacyKey = null;
             if (control == null) return false;
 
             var address = control.IsInitialized ? control.Address : control.CalculateAddress();
@@ -93,9 +95,9 @@ namespace HVR.Vixxy
             switch (remember)
             {
                 case HVRVixxyRememberScope.RememberInThisAvatar:
-                    if (string.IsNullOrEmpty(BasisLocalPlayer.CurrentAvatarUniqueID)) return false;
-                    key = $"avatar:{BasisLocalPlayer.CurrentAvatarUniqueID}|{address}";
-                    return true;
+                    var avatar = HVRCommsUtil.GetAvatar(this);
+                    var contentGroupId = avatar != null ? avatar.BasisBundleDescription?.ContentGroupId : null;
+                    return HVRVixxyPersistentStore.TryResolveAvatarKeys(BasisLocalPlayer.CurrentAvatarUniqueID, contentGroupId, address, out key, out legacyKey);
                 case HVRVixxyRememberScope.RememberInThisTag:
                     if (string.IsNullOrEmpty(rememberTag)) return false;
                     key = $"tag:{rememberTag}";
@@ -163,9 +165,9 @@ namespace HVR.Vixxy
                 var actualAddress = control.IsInitialized ? control.AddressId : HVRAddress.AddressToId(control.CalculateAddress());
                 _comms.VariableStore.SubmitOrDefineDefaultValue(actualAddress, _value);
 
-                if (TryResolvePersistenceKey(out var key))
+                if (TryResolvePersistenceKey(out var key, out var legacyKey))
                 {
-                    HVRVixxyPersistentStore.Set(key, _value, control.defaultValue);
+                    HVRVixxyPersistentStore.Save(key, legacyKey, _value, control.defaultValue);
                 }
             }
         }
