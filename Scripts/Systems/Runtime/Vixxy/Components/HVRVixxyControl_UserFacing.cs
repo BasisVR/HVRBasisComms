@@ -567,9 +567,20 @@ namespace HVR.Vixxy
 
         public override LayeredValue CalculateLerpValue(float active01, int inactiveIndex, int activeIndex, float absoluteValue)
         {
-            var result = ApplyThresholdFunction(active01, inactiveIndex, activeIndex, threshold);
+            return Format(ApplyThresholdFunction(active01, inactiveIndex, activeIndex, threshold), active01, absoluteValue);
+        }
 
-            return LayeredValue.Of(result != null ? string.Format(CultureInfo.InvariantCulture, result, absoluteValue, absoluteValue * 100f, active01) : null);
+        private static LayeredValue Format(string result, float active01, float absoluteValue)
+        {
+            if (result == null) return LayeredValue.Of((string)null);
+            try
+            {
+                return LayeredValue.Of(string.Format(CultureInfo.InvariantCulture, result, absoluteValue, absoluteValue * 100f, active01));
+            }
+            catch (FormatException)
+            {
+                return LayeredValue.Of(result); // UGC rule: the text is written by the user, and may contain braces which are not a format.
+            }
         }
     }
 

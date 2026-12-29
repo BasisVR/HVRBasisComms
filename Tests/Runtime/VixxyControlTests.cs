@@ -409,6 +409,23 @@ namespace HVR.Basis.Comms.Tests
 
         // ---------- failures ----------
 
+        [TestCase("Speed: {0:0.0}", "Speed: 1.0")]
+        [TestCase("{oops", "{oops")]
+        [TestCase("{7}", "{7}")]
+        public void Text_ShowsTheValue_AndIsKeptAsIsWhenItIsNotAValidFormat(string written, string shown)
+        {
+            var label = _target.AddComponent<UnityEngine.UI.Text>();
+            var control = NewControl("Text", Subject(_target, new HVRVixxyPropertyString
+            {
+                fullClassName = typeof(UnityEngine.UI.Text).FullName, propertyName = "text", choices = new[] { "Off", written }
+            }));
+            Activate(control);
+
+            Assert.AreEqual("Off", label.text);
+            SetValue(control, 1f);
+            Assert.AreEqual(shown, label.text);
+        }
+
         [TestCase(false)]
         [TestCase(true)]
         public void NaN_IsIgnored(bool withTransition)
