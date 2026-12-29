@@ -46,6 +46,8 @@ Modifications in existing HVR.Basis systems:
 
 Fixes:
 - Fix "Remember In This Tag" was saving a single value for all controls of a tag. The value is now saved per tag and address. Values saved by the previous behaviour are not restored.
+- Fix changes to the networked variables could be lost on bad connections.
+- Fix a large number of high frequency variables was failing to be sent.
 - Fix colors using Oklab interpolation were too dark, even when fully on one choice. They now match the colors picked in the choices.
 - Fix HVRMeasure was ignoring the Custom space when measuring a distance, a speed or a raycast, and used world space instead.
 - Fix the inspector of Vixxy controls was offering networking options for the output of a HVR Measure, which is never networked.

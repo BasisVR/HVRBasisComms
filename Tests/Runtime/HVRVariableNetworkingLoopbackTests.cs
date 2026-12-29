@@ -262,6 +262,8 @@ namespace HVR.Basis.Comms.Tests
 
             public void NetworkMessageSend(byte[] buffer = null, DeliveryMethod deliveryMethod = DeliveryMethod.Unreliable, ushort[] recipients = null)
             {
+                // The only method which neither loses, reorders nor refuses a packet. This transmitter does none of these, so it would hide it.
+                Assert.AreEqual(DeliveryMethod.ReliableOrdered, deliveryMethod);
                 Deliver(buffer);
             }
 

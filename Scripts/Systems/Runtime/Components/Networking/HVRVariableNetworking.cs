@@ -87,7 +87,9 @@ namespace HVR.Basis.Comms
 
         internal class HVRVariableBehaviour_Wearer : IHVRVariableBehaviour
         {
-            private const DeliveryMethod MainDeliveryMethod = DeliveryMethod.ReliableSequenced;
+            // Not ReliableSequenced: it only resends the last packet, so the packets before it can be lost, and it refuses the packets
+            // which do not fit in a datagram, such as a large high frequency layout.
+            private const DeliveryMethod MainDeliveryMethod = DeliveryMethod.ReliableOrdered;
 
             private readonly HVRVariableNetworking _state;
             private readonly AcquisitionService _acquisitionService;
