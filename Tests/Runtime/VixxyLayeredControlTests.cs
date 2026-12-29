@@ -644,6 +644,55 @@ namespace HVR.Basis.Comms.Tests
             foreach (var m in renderer.sharedMaterials) if (m != null && m != shared) Object.DestroyImmediate(m);
         }
 
+        // ---------- OkLab colors ----------
+
+        private static readonly Color DarkPick = new Color(0.2f, 0.3f, 0.4f, 0.25f);
+        private static readonly Color LightPick = new Color(0.8f, 0.5f, 0.6f, 0.75f);
+
+        private static HVRVixxyProperty<Color> OkLabProperty(bool hdr, Color off, Color on)
+        {
+            if (hdr) return new HVRVixxyPropertyColorHDR { choices = new[] { off, on }, interpolation = HVRVixxyPropertyColorHDRInterpolation.OklabWhenPossible };
+            return new HVRVixxyPropertyColor { choices = new[] { off, on }, interpolation = HVRVixxyPropertyColorInterpolation.Oklab };
+        }
+
+        private static void AssertColor(Color expected, Color actual)
+        {
+            for (var i = 0; i < 4; i++) Assert.That(actual[i], Is.EqualTo(expected[i]).Within(2e-3f), $"component {i}: expected {expected}, was {actual}");
+        }
+
+        [Test]
+        public void OkLabColor_AtEitherEnd_IsTheColorOfTheChoice([Values] bool hdr)
+        {
+            var property = OkLabProperty(hdr, DarkPick, LightPick);
+            AssertColor(DarkPick, (Color)property.CalculateLerpValue(0f, 0, 1, 0f).Boxed());
+            AssertColor(LightPick, (Color)property.CalculateLerpValue(1f, 0, 1, 1f).Boxed());
+        }
+
+        [Test]
+        public void OkLabColor_HalfwayFromBlackToWhite_IsTheOkLabMiddleGray([Values] bool hdr)
+        {
+            // OkLab lightness 0.5 is 0.5^3 = 0.125 in linear, which is 0.3886 in sRGB gamma.
+            var property = OkLabProperty(hdr, Color.black, Color.white);
+            AssertColor(new Color(0.3886f, 0.3886f, 0.3886f, 1f), (Color)property.CalculateLerpValue(0.5f, 0, 1, 0.5f).Boxed());
+        }
+
+        [Test]
+        public void OkLabColor_OnAMaterial_IsTheColorOfTheActiveChoice()
+        {
+            var renderer = TwoSlotRenderer(out _, out _);
+            var color = OkLabProperty(false, DarkPick, LightPick);
+            color.fullClassName = typeof(MeshRenderer).FullName;
+            color.variant = HVRVixxyPropertyVariant.MaterialProperty;
+            color.propertyName = "_BaseColor";
+            var control = NewControl("OkLab", _root.transform, Subject(renderer.gameObject, color));
+            Activate(control);
+            Tick(control);
+            SetValue(control, 1f);
+
+            AssertColor(LightPick, renderer.sharedMaterial.GetColor("_BaseColor"));
+            foreach (var m in renderer.sharedMaterials) if (m != null && !_toDestroy.Contains(m)) Object.DestroyImmediate(m);
+        }
+
         // ---------- material swap ----------
 
         private MeshRenderer TwoSlotRenderer(out Material first, out Material second)

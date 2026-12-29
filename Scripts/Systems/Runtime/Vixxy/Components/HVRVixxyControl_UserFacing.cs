@@ -478,7 +478,7 @@ namespace HVR.Vixxy
         public override LayeredValue CalculateLerpValue(float active01, int inactiveIndex, int activeIndex, float absoluteValue)
         {
             return LayeredValue.Of(interpolation == HVRVixxyPropertyColorInterpolation.Oklab
-                ? HVR_VixxyUtil.OklabLerp(choices[inactiveIndex], choices[activeIndex], active01)
+                ? LayeredControlOkLab.Lerp(choices[inactiveIndex], choices[activeIndex], active01)
                 : Color.Lerp(choices[inactiveIndex], choices[activeIndex], active01));
         }
     }
@@ -498,9 +498,9 @@ namespace HVR.Vixxy
 
             if (interpolation == HVRVixxyPropertyColorHDRInterpolation.OklabWhenPossible)
             {
-                if (HVR_VixxyUtil.IsBelowHDR(fromHDR) && HVR_VixxyUtil.IsBelowHDR(toHDR))
+                if (LayeredControlOkLab.IsBelowHDR(fromHDR) && LayeredControlOkLab.IsBelowHDR(toHDR))
                 {
-                    return LayeredValue.Of(HVR_VixxyUtil.OklabLerp(fromHDR, toHDR, active01));
+                    return LayeredValue.Of(LayeredControlOkLab.Lerp(fromHDR, toHDR, active01));
                 }
                 else
                 {
