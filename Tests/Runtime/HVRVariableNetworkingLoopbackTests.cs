@@ -56,6 +56,37 @@ namespace HVR.Basis.Comms.Tests
             TestContext.WriteLine($"TRANSCRIPT {name} packets={session.PacketCount} sha256={session.Digest()}");
         }
 
+        /// The layout of 240 variables does not fit in a datagram, so it can only be sent by a method which splits packets.
+        [Test]
+        public void The_largest_high_frequency_layout_reaches_the_remotes()
+        {
+            const int largestLayout = 240;
+            const int smallestDatagram = 1024;
+            var session = new Session(this, "LargestLayout", 300, largestLayout);
+            var early = session.AddRemote();
+            session.Wearer.OnResyncEveryoneRequested();
+
+            var random = new System.Random(5);
+            Remote late = null;
+            for (var tick = 0; tick < 300; tick++)
+            {
+                if (tick == 250)
+                {
+                    late = session.AddRemote();
+                    session.Wearer.OnResyncEveryoneRequested();
+                }
+                session.ChangeSomeValues(random);
+                session.Tick(0.1f);
+            }
+            for (var tick = 0; tick < 100; tick++) session.Tick(1f);
+
+            Assert.Greater(session.LargestOfType(AvatarMessageProcessing.NewNet_WearerUpgradesFloatToHighFrequency), smallestDatagram);
+            // Packet type, layout version, delta time, then one byte per variable.
+            Assert.AreEqual(3 + largestLayout, session.LargestOfType(AvatarMessageProcessing.NewNet_WearerSubmitsUpdatedHighFrequencyVariables));
+            session.AssertConverged(early);
+            session.AssertConverged(late);
+        }
+
         [UnityTest]
         public IEnumerator Idle_variables_are_downgraded_and_stay_correct()
         {

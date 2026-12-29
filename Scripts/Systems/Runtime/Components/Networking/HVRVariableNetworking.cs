@@ -14,6 +14,9 @@ namespace HVR.Basis.Comms
         // These are limits put in place to try avoiding clients from sending an arbitrary number of variables and addresses containing an arbitrary length.
         private const int MaximumNumberOfNetworkedVariables = 8192;
         private const int MaximumNumberOfCharactersInAnAddress = 512;
+        // The high frequency packet is one AdditionalAvatarData entry, which cannot exceed 255 bytes: a 3-byte header plus one byte per variable.
+        // Going over that limit would drop the whole packet. Variables beyond this limit stay on low frequency.
+        private const int MaximumNumberOfHighFrequencyVariables = 240;
         // A variable is upgraded to high frequency once its value has changed this many times within this span of time.
         private const int ChangesRequiredForUpgrade = 120;
         private const double UpgradeWindowSeconds = 60;
@@ -105,6 +108,7 @@ namespace HVR.Basis.Comms
             private float _timeLeftUpgradeAddresses;
             private byte[] _highFrequencyBytes;
             private bool _needsUshortAddresses;
+            private bool _reportedHighFrequencyLimit;
             private readonly Func<int, double> _lastChangeTimeOf;
 
             public HVRVariableBehaviour_Wearer(HVRVariableNetworking state)
@@ -397,6 +401,18 @@ namespace HVR.Basis.Comms
                 {
                     if (!_highFrequencyLayout.Contains(addressId))
                     {
+                        if (_highFrequencyLayout.AddressIds.Count + L_addressIdsToUpgradeInOrder.Count >= MaximumNumberOfHighFrequencyVariables)
+                        {
+                            // Let it qualify again later, as downgrades may free up some room.
+                            _addressIdToHolder[addressId].changesInWindow = 0;
+                            if (!_reportedHighFrequencyLimit)
+                            {
+                                _reportedHighFrequencyLimit = true;
+                                HVRLogging.LimitReached($"There are already {MaximumNumberOfHighFrequencyVariables} high frequency variables. No more variables will be upgraded to high frequency.");
+                            }
+                            continue;
+                        }
+
                         if (PrintDebug) HVRLogging.Debug($"Upgrading address {HVRAddress.ResolveKnownAddressFromId(addressId)} to high frequency.");
                         L_addressIdsToUpgradeInOrder.Add(addressId);
                     }
@@ -427,6 +443,7 @@ namespace HVR.Basis.Comms
                     case HVRDowngradeStep.Commit:
                     {
                         RebuildHighFrequencyBuffer();
+                        _reportedHighFrequencyLimit = false;
                         SubmitDowngradedValues(L_downgradedAddressIds);
                         break;
                     }
