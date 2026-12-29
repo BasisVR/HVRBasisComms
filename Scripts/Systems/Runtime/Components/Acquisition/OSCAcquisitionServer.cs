@@ -712,7 +712,7 @@ namespace HVR.Basis.Comms
             PruneQueryNode(_oscQueryRoot, segments, 0);
         }
 
-        private static bool PruneQueryNode(OsushiNode current, string[] segments, int index)
+        private bool PruneQueryNode(OsushiNode current, string[] segments, int index)
         {
             if (current == null || current.CONTENTS == null || index >= segments.Length)
             {
@@ -737,7 +737,7 @@ namespace HVR.Basis.Comms
             }
 
             bool childEmpty = PruneQueryNode(child, segments, index + 1);
-            if (childEmpty && CanRemoveNode(child))
+            if (childEmpty && CanRemoveNode(child) && !_prefixSubscriptionCounts.ContainsKey(child.FULL_PATH))
             {
                 current.CONTENTS.Remove(segment);
             }
