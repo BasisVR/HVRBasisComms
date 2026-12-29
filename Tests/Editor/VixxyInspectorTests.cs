@@ -213,6 +213,34 @@ namespace HVR.Basis.Comms.Tests.Editor
             CollectionAssert.AreEqual(new[] { 0.5f, 0.25f, 0.75f }, control.subjects[0].properties.Select(property => ((HVRVixxyPropertyFloat)property).choices[0]));
         }
 
+        /// A property created in a newer version, then opened in this one, is null (SerializeReference).
+        [Test]
+        public void Choices_CanBeEdited_WhenAPropertyIsOfAnUnknownType()
+        {
+            _go = new GameObject("Target");
+            var control = NewControl("From a newer version", _go, null, true);
+            control.choices = new[] { new HVRVixxyChoiceControl { value = 0f }, new HVRVixxyChoiceControl { value = 1f } };
+            var known = (HVRVixxyPropertyVector3)control.subjects[0].properties[0];
+            known.choices = new[] { Vector3.one, Vector3.one * 2f };
+            control.subjects[0].properties.Insert(0, null);
+            var editor = (HVR.Vixxy.Editor.HVRVixxyControlEditor)UnityEditor.Editor.CreateEditor(control);
+            try
+            {
+                editor.AddChoice();
+                CollectionAssert.AreEqual(new[] { Vector3.one, Vector3.one * 2f, Vector3.one * 2f }, known.choices);
+                editor.MoveChoiceUp(1);
+                CollectionAssert.AreEqual(new[] { Vector3.one * 2f, Vector3.one, Vector3.one * 2f }, known.choices);
+                editor.RemoveChoice(0);
+                CollectionAssert.AreEqual(new[] { Vector3.one, Vector3.one * 2f }, known.choices);
+                Assert.DoesNotThrow(() => control.OptimizePruneArrays());
+                Assert.AreEqual(2, control.NumberOfChoices);
+            }
+            finally
+            {
+                Object.DestroyImmediate(editor);
+            }
+        }
+
         /// What the sample button of a choice does.
         private static void Sample(HVRVixxyControl control, int propertyIndex, int choiceIndex)
         {

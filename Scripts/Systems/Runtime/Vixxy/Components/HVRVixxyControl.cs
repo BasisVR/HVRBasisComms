@@ -1043,6 +1043,7 @@ namespace HVR.Vixxy
             {
                 foreach (var propertyBase in subject.properties)
                 {
+                    if (propertyBase == null) continue; // SerializeReference
                     propertyBase.PruneArrays(actualNumberOfChoices);
                 }
             }

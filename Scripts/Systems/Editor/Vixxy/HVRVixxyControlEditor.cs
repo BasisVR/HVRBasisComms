@@ -184,6 +184,7 @@ namespace HVR.Vixxy.Editor
             {
                 foreach (var property in subject.properties)
                 {
+                    if (property == null) continue; // SerializeReference
                     property.PruneArrays(newNumberOfChoices);
                 }
             }
@@ -245,6 +246,7 @@ namespace HVR.Vixxy.Editor
             {
                 foreach (var property in subject.properties)
                 {
+                    if (property == null) continue; // SerializeReference
                     property.SwapChoiceIndices(fromIndex, toIndex);
                 }
             }
