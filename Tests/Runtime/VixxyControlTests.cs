@@ -407,6 +407,41 @@ namespace HVR.Basis.Comms.Tests
             Assert.AreEqual(2f, ScaleAt(control, 1f), 1e-4f);
         }
 
+        // ---------- failures ----------
+
+        [Test]
+        public void AControlWhichFails_DoesNotStopTheOthers_AndIsLoggedOnce()
+        {
+            var broken = Scale(1f, 2f);
+            broken.interpolation = (HVRVixxyPropertyVector3Interpolation)99; // Data from a newer version, or damaged
+            var other = New("Other", _root.transform);
+            var first = NewControl("Broken", Subject(other, broken));
+            var second = NewControl("Working", Subject(_target, Scale(1f, 2f)));
+            foreach (var control in new[] { first, second }) control.gameObject.SetActive(true);
+
+            var errors = 0;
+            void WhenLogged(string message, string stackTrace, LogType type) { if (type == LogType.Error || type == LogType.Exception) errors++; }
+            Application.logMessageReceived += WhenLogged;
+            UnityEngine.TestTools.LogAssert.ignoreFailingMessages = true;
+            try
+            {
+                HVRCommsUpdateDriver.SimulateActuators();
+                foreach (var value in new[] { 1f, 0f, 1f })
+                {
+                    AcquisitionService.SceneInstance.Submit(first.AddressId, value);
+                    AcquisitionService.SceneInstance.Submit(second.AddressId, value);
+                    HVRCommsUpdateDriver.SimulateActuators();
+                    Assert.AreEqual(1f + value, _target.transform.localScale.x, 1e-4f, $"at {value}");
+                }
+            }
+            finally
+            {
+                UnityEngine.TestTools.LogAssert.ignoreFailingMessages = false;
+                Application.logMessageReceived -= WhenLogged;
+            }
+            Assert.AreEqual(1, errors);
+        }
+
         // ---------- choices edited in the inspector ----------
 
         [Test]

@@ -330,6 +330,9 @@ namespace HVR.Vixxy
             if (names.Count > 0) HVRLogging.StateError($"These calculated values are ignored, because {reason}: {string.Join(", ", names)}");
         }
 
+        /// A failing actuator is logged once, not on every update.
+        private bool _actuatorFailureLogged;
+
         /// Runs the actuators that need it. They set their layers in BasisLayeredControl, which applies them right after this (see HVRCommsUpdateDriver).
         public void Apply() => ActuateAll(_actuatorsToUpdateThisTick);
 
@@ -339,7 +342,17 @@ namespace HVR.Vixxy
             {
                 foreach (var actuator in actuators)
                 {
-                    actuator.Actuate();
+                    try
+                    {
+                        actuator.Actuate();
+                    }
+                    catch (System.Exception ex)
+                    {
+                        // One failing actuator must not prevent the others from running.
+                        if (_actuatorFailureLogged) continue;
+                        _actuatorFailureLogged = true;
+                        HVRLogging.StateError($"A Vixxy actuator failed: {ex}");
+                    }
                 }
 
                 actuators.Clear();
