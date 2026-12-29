@@ -54,6 +54,8 @@ namespace HVR.Vixxy
         internal float _previousValue;
         internal float _objectiveValue;
         internal float _actuatedValue;
+        /// The value the control acts with now (in play mode, once initialized).
+        internal float ActuatedValue => _actuatedValue;
 
         // Component condition: while it overrides this control, the value of the address is kept aside and does not act.
         private bool _isConditionOverridingThis;
@@ -136,7 +138,7 @@ namespace HVR.Vixxy
             InterpolateFromChoice = 0;
             InterpolateFromChoiceAmount01 = 0f;
 
-            Networked = networked && !HVRAddress.IsSystemAddressName(Address) && !orchestrator.IsMeasurementAddress(AddressId);
+            Networked = networked && !HVRAddress.IsSystemAddressName(Address) && !orchestrator.IsMeasurementAddress(AddressId) && !orchestrator.IsComputedAddress(AddressId);
             NetworkingType = Networked ? advancedNetworking : HVRVixxyNetworkingType.Automatic;
 
             // Bake the subjects
@@ -186,7 +188,8 @@ namespace HVR.Vixxy
             IsInitialized = true;
             // The control runs whatever its own enabled state, or the active state of its GameObject and its parents: a toggle control
             // can sit inside the hierarchy it turns off.
-            _variableStore.SubmitOrDefineDefaultValue(AddressId, defaultValue);
+            // The value of a computed address is the one the aggregator gives.
+            if (!orchestrator.IsComputedAddress(AddressId)) _variableStore.SubmitOrDefineDefaultValue(AddressId, defaultValue);
 
             _registeredActuator = orchestrator.RegisterActuator(AddressId, this, OnImplicitAddressUpdated);
             if (ComponentConditionNullable != null) orchestrator.RegisterComponentCondition(ComponentConditionNullable);

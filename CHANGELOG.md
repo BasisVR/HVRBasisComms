@@ -24,10 +24,19 @@ New additions:
   - Conditions are evaluated every frame after BasisLayeredControl applied the layers; chained conditions settle within the frame (5 to 9 passes at most).
   - Works whatever the enabled state of the component or its GameObject.
   - Allowed in avatar content policy.
+- Add HVR Calculate New Values component. It computes new addresses from other addresses, which Vixxy controls and other calculated values can then use. One component can calculate several values.
+  - The calculation is a list of steps applied from top to bottom: start, add, subtract, multiply, divide, absolute value, ceil, floor, round, repeat (a modulo which also works below zero), remap with optional clamping, animation curve, cos, sin, tan, acos, asin, atan in radians, comparisons (greater, less, or equal), and boolean algebra (and, or, not, xor), where the result is 1 or 0. Steps which cannot change the result are skipped, such as what is multiplied by zero, or the other side of an "and" which is already false. The result when dividing by zero, or when tan, acos or asin have none, can be chosen. A step uses an address, a number, or the result of an earlier step.
+  - The steps can be generated from a formula typed in the inspector, such as "MouthSmileLeft - MouthSmileRight". Names of face tracking, visemes, and addresses of the avatar are replaced with the actual address in the steps.
+  - Changing the steps in the inspector also changes the formula.
+  - It can be created from the inspector of a control, in the list of what activates it.
+  - The inspector shows the range of the result, warnings, and the result of every step: with sliders in Edit Mode, and with the real values in Play Mode.
+  - The inputs are networked, with a range which can be changed: 0 to 1 by default for addresses which nothing in the avatar provides, such as those from OSC. Each input can be set to not be synced; it still is if a control or another calculated value needs it to be. The result is not networked, as everyone computes it.
+  - Values which use each other are computed in order, within the same frame. Values in a loop are ignored, and values that nothing uses are not computed.
 
 Modifications in existing HVR.Basis systems:
 - Material properties are no longer changed using a MaterialPropertyBlock. They are now changed on material instances that belong to the renderer.
 - Vixxy controls no longer depend on their own enabled state, or the active state of their GameObject and its parents.
+- Vixxy controls whose address is the output of a calculated value are not networked, and their default value is not used.
 
 ## 2025-05-21
 

@@ -17,6 +17,8 @@ namespace HVR.Vixxy.Editor
         private readonly HVRVixxyControl my;
         private readonly SerializedObject serializedObject;
 
+        internal const string ComputedByName = "computed-by";
+
         private readonly HVRVixxyControlEditor _editor;
         private readonly List<HVRVixxyMenuItem> _outsideMenus = new();
 
@@ -49,6 +51,15 @@ namespace HVR.Vixxy.Editor
                 root.Add(new PropertyField(serializedObject.FindProperty(nameof(HVRVixxyControl.transitionDuration)), HVRVixxyLocalizationPhrase.TransitionDurationLabel));
             }
             root.Add(VUI.Space());
+
+            var computedBy = VAggregatorChecks.ComputedBy(my);
+            if (computedBy != null)
+            {
+                root.Add(VUI.Bold("The value of this control is calculated from other values."));
+                var link = VUI.Btn($"Calculated by {computedBy.name}", () => Selection.activeObject = computedBy.gameObject, tooltip: "Everyone computes this value, so it is not networked.");
+                link.name = ComputedByName;
+                root.Add(link);
+            }
 
             var dependsOnCondition = my.TryGetComponent<HVRComponentCondition>(out var componentCondition);
             if (!_editor.IsSystemAddress())
@@ -240,7 +251,7 @@ namespace HVR.Vixxy.Editor
             Button button = null;
             button = VUI.Btn(label, () =>
             {
-                VAddressSelection.Show(button.worldBound, HVRCommsUtil.GetAvatar(my), selected =>
+                VAddressSelection.Show(button.worldBound, HVRCommsUtil.GetAvatar(my), my, selected =>
                 {
                     if (selected == VAddressSelection.MakeMenu)
                     {
@@ -276,17 +287,50 @@ namespace HVR.Vixxy.Editor
                         }
                         _editor.Rebuild();
                     }
+                    else if (selected == VAddressSelection.MakeAggregator)
+                    {
+                        CreateAggregator();
+                    }
                     else
                     {
-                        var prop = serializedObject.FindProperty(nameof(HVRVixxyControl.address));
-                        prop.FindPropertyRelative(nameof(HVRAddressSelector.path)).stringValue = selected;
-                        prop.FindPropertyRelative(nameof(HVRAddressSelector.asset)).objectReferenceValue = null;
-                        serializedObject.ApplyModifiedProperties();
+                        SetAddress(selected);
                     }
                 });
             }, width);
             if (width <= 0f) button.style.flexGrow = 1;
             return button;
+        }
+
+        private void SetAddress(string address)
+        {
+            var prop = serializedObject.FindProperty(nameof(HVRVixxyControl.address));
+            prop.FindPropertyRelative(nameof(HVRAddressSelector.path)).stringValue = address;
+            prop.FindPropertyRelative(nameof(HVRAddressSelector.asset)).objectReferenceValue = null;
+            serializedObject.ApplyModifiedProperties();
+        }
+
+        /// Adds an aggregator next to this control, with one value which activates this control.
+        internal void CreateAggregator()
+        {
+            if (my.TryGetComponent<HVRVixxyAggregator>(out _)) return;
+
+            Undo.IncrementCurrentGroup();
+            Undo.SetCurrentGroupName("Calculate new values");
+            var group = Undo.GetCurrentGroup();
+
+            var aggregator = Undo.AddComponent<HVRVixxyAggregator>(my.gameObject);
+            ComponentUtility.MoveComponentUp(aggregator);
+            var address = VAggregatorAddresses.Of(aggregator).NewAddressFor(my.name);
+
+            var aggregatorSerialized = new SerializedObject(aggregator);
+            aggregatorSerialized.FindProperty(nameof(HVRVixxyAggregator.variables)).GetArrayElementAtIndex(0)
+                .FindPropertyRelative(nameof(HVRVixxyAggregatorVariable.output)).FindPropertyRelative(nameof(HVRAddressSelector.path)).stringValue = address;
+            aggregatorSerialized.ApplyModifiedProperties();
+            serializedObject.Update();
+            SetAddress(address);
+
+            Undo.CollapseUndoOperations(group);
+            _editor.Rebuild();
         }
 
         public VisualElement BuildAdvancedSettings()
@@ -298,13 +342,15 @@ namespace HVR.Vixxy.Editor
             root.Add(VUI.Bold(HVRVixxyLocalizationPhrase.ControlLabel));
             root.Add(VUI.AddressSelector(serializedObject, nameof(HVRVixxyControl.address)));
 
-            if (_editor.IsSystemAddress())
+            var isComputed = VAggregatorChecks.ComputedBy(my) != null;
+            if (isComputed || _editor.IsSystemAddress())
             {
                 var toggle = new Toggle(serializedObject.FindProperty(nameof(HVRVixxyControl.networked)).displayName) { showMixedValue = true };
                 toggle.SetEnabled(false);
                 root.Add(toggle);
 
-                root.Add(VUI.Help("Networking options are irrelevant for this system address.", HelpBoxMessageType.Info));
+                root.Add(VUI.Help(isComputed ? "Networking options are irrelevant for a calculated value: everyone computes it."
+                    : "Networking options are irrelevant for this system address.", HelpBoxMessageType.Info));
             }
             else
             {
@@ -330,31 +376,55 @@ namespace HVR.Vixxy.Editor
         public const string MakeMenuNewGameObject = "make.menu_new_gameobject";
         public const string MakeComponentCondition = "make.component_condition";
 
+        public const string MakeAggregator = "make.aggregator";
+
         private static readonly string[] Visemes = { "sil", "PP", "FF", "TH", "DD", "kk", "CH", "SS", "nn", "RR", "aa", "E", "ih", "oh", "ou", };
-        private static readonly string[] FaceTracking = { "BrowDownLeft", "BrowDownRight", "BrowInnerUp", "BrowInnerUpLeft", "BrowInnerUpRight", "BrowLowererLeft", "BrowLowererRight", "BrowOuterUpLeft", "BrowOuterUpRight", "BrowPinchLeft", "BrowPinchRight", "CheekPuffSuck", "CheekPuffSuckLeft", "CheekPuffSuckRight", "CheekSquintLeft", "CheekSquintRight", "EyeLeftX", "EyeLidLeft", "EyeLidRight", "EyeRightX", "EyeSquintLeft", "EyeSquintRight", "EyeY", "JawClench", "JawMandibleRaise", "JawOpen", "JawX", "JawZ", "LipFunnel", "LipFunnelLowerLeft", "LipFunnelLowerRight", "LipFunnelUpperLeft", "LipFunnelUpperRight", "LipPucker", "LipPuckerLowerLeft", "LipPuckerLowerRight", "LipPuckerUpperLeft", "LipPuckerUpperRight", "LipSuckCornerLeft", "LipSuckCornerRight", "LipSuckLower", "LipSuckLowerLeft", "LipSuckLowerRight", "LipSuckUpper", "LipSuckUpperLeft", "LipSuckUpperRight", "MouthClosed", "MouthCornerPullLeft", "MouthCornerPullRight", "MouthCornerSlantLeft", "MouthCornerSlantRight", "MouthDimpleLeft", "MouthDimpleRight", "MouthFrownLeft", "MouthFrownRight", "MouthLowerDownLeft", "MouthLowerDownRight", "MouthLowerX", "MouthPressLeft", "MouthPressRight", "MouthRaiserLower", "MouthRaiserUpper", "MouthSmileLeft", "MouthSmileRight", "MouthStretchLeft", "MouthStretchRight", "MouthTightenerLeft", "MouthTightenerRight", "MouthUpperDeepenLeft", "MouthUpperDeepenRight", "MouthUpperUpLeft", "MouthUpperUpRight", "MouthUpperX", "NasalConstrictLeft", "NasalConstrictRight", "NasalDilationLeft", "NasalDilationRight", "NeckFlexLeft", "NeckFlexRight", "NoseSneerLeft", "NoseSneerRight", "SoftPalateClose", "ThroatSwallow", "TongueArchY", "TongueOut", "TongueRoll", "TongueShape", "TongueTwistLeft", "TongueTwistRight", "TongueX", "TongueY" };
-        private static readonly string[] EyeTracking = { "EyeLeftX", "EyeRightX", "EyeY", "EyeLidLeft", "EyeLidRight", "EyeSquintLeft", "EyeSquintRight" };
+        internal static readonly string[] FaceTracking = { "BrowDownLeft", "BrowDownRight", "BrowInnerUp", "BrowInnerUpLeft", "BrowInnerUpRight", "BrowLowererLeft", "BrowLowererRight", "BrowOuterUpLeft", "BrowOuterUpRight", "BrowPinchLeft", "BrowPinchRight", "CheekPuffSuck", "CheekPuffSuckLeft", "CheekPuffSuckRight", "CheekSquintLeft", "CheekSquintRight", "EyeLeftX", "EyeLidLeft", "EyeLidRight", "EyeRightX", "EyeSquintLeft", "EyeSquintRight", "EyeY", "JawClench", "JawMandibleRaise", "JawOpen", "JawX", "JawZ", "LipFunnel", "LipFunnelLowerLeft", "LipFunnelLowerRight", "LipFunnelUpperLeft", "LipFunnelUpperRight", "LipPucker", "LipPuckerLowerLeft", "LipPuckerLowerRight", "LipPuckerUpperLeft", "LipPuckerUpperRight", "LipSuckCornerLeft", "LipSuckCornerRight", "LipSuckLower", "LipSuckLowerLeft", "LipSuckLowerRight", "LipSuckUpper", "LipSuckUpperLeft", "LipSuckUpperRight", "MouthClosed", "MouthCornerPullLeft", "MouthCornerPullRight", "MouthCornerSlantLeft", "MouthCornerSlantRight", "MouthDimpleLeft", "MouthDimpleRight", "MouthFrownLeft", "MouthFrownRight", "MouthLowerDownLeft", "MouthLowerDownRight", "MouthLowerX", "MouthPressLeft", "MouthPressRight", "MouthRaiserLower", "MouthRaiserUpper", "MouthSmileLeft", "MouthSmileRight", "MouthStretchLeft", "MouthStretchRight", "MouthTightenerLeft", "MouthTightenerRight", "MouthUpperDeepenLeft", "MouthUpperDeepenRight", "MouthUpperUpLeft", "MouthUpperUpRight", "MouthUpperX", "NasalConstrictLeft", "NasalConstrictRight", "NasalDilationLeft", "NasalDilationRight", "NeckFlexLeft", "NeckFlexRight", "NoseSneerLeft", "NoseSneerRight", "SoftPalateClose", "ThroatSwallow", "TongueArchY", "TongueOut", "TongueRoll", "TongueShape", "TongueTwistLeft", "TongueTwistRight", "TongueX", "TongueY" };
+        internal static readonly string[] EyeTracking = { "EyeLeftX", "EyeRightX", "EyeY", "EyeLidLeft", "EyeLidRight", "EyeSquintLeft", "EyeSquintRight" };
 
         private readonly Component _contextNullable;
         private readonly Action<string> _onSelected;
+        private readonly HVRVixxyControl _controlNullable;
+        /// When set, this only lists the addresses which an aggregator can use as an input.
+        private readonly VAggregatorAddresses _inputsNullable;
 
-        public VAddressSelection(AdvancedDropdownState state, Component contextNullable, Action<string> onSelected) : base(state)
+        public VAddressSelection(AdvancedDropdownState state, Component contextNullable, HVRVixxyControl controlNullable, Action<string> onSelected) : base(state)
         {
+            _controlNullable = controlNullable;
             _contextNullable = contextNullable;
             _onSelected = onSelected;
             minimumSize = new Vector2(200, 300);
+        }
+
+        private VAddressSelection(AdvancedDropdownState state, VAggregatorAddresses inputs, Action<string> onSelected) : this(state, null, null, onSelected)
+        {
+            _inputsNullable = inputs;
         }
 
         protected override AdvancedDropdownItem BuildRoot()
         {
             var root = new AdvancedDropdownItem(HVRVixxyLocalizationPhrase.AddressesLabel);
 
-            root.AddChild(NewAdvancedDropdownItem(MakeMenu, HVRVixxyLocalizationPhrase.MenuItemLabel));
-            root.AddChild(NewAdvancedDropdownItem(MakeMenuNewGameObject, HVRVixxyLocalizationPhrase.MenuItemNewGameObjectLabel));
-            root.AddChild(NewAdvancedDropdownItem(MakeComponentCondition, HVRVixxyLocalizationPhrase.ComponentCondition));
+            if (_inputsNullable == null)
+            {
+                root.AddChild(NewAdvancedDropdownItem(MakeMenu, HVRVixxyLocalizationPhrase.MenuItemLabel));
+                root.AddChild(NewAdvancedDropdownItem(MakeMenuNewGameObject, HVRVixxyLocalizationPhrase.MenuItemNewGameObjectLabel));
+                root.AddChild(NewAdvancedDropdownItem(MakeComponentCondition, HVRVixxyLocalizationPhrase.ComponentCondition));
+                if (_controlNullable != null && !_controlNullable.TryGetComponent<HVRVixxyAggregator>(out _))
+                {
+                    root.AddChild(NewAdvancedDropdownItem(MakeAggregator, HVRVixxyLocalizationPhrase.CalculateNewValuesLabel));
+                }
+            }
             root.AddChild(CreateVisemeDropdown());
             root.AddChild(NewAdvancedDropdownItem(HVRAddress.System.User.VoiceGain.address, HVRVixxyLocalizationPhrase.VoiceGainLabel));
             root.AddChild(CreateFaceTrackingDropdown(HVRVixxyLocalizationPhrase.FaceTrackingLabel, FaceTracking));
             root.AddChild(CreateFaceTrackingDropdown(HVRVixxyLocalizationPhrase.EyeTrackingLabel, EyeTracking));
+            if (_inputsNullable != null)
+            {
+                AddGroup(root, HVRVixxyLocalizationPhrase.Measurements, AddressesFrom(_inputsNullable, VAddressSource.Measure));
+                AddGroup(root, HVRVixxyLocalizationPhrase.AggregatorsLabel, AddressesFrom(_inputsNullable, VAddressSource.Aggregator));
+                AddGroup(root, HVRVixxyLocalizationPhrase.ControlsLabel, AddressesFrom(_inputsNullable, VAddressSource.Control));
+            }
             if (_contextNullable != null)
             {
                 var allApplicableTransforms = HVR_EditorHelpers.CollectAllNonEditorOnlyTransforms(_contextNullable.transform);
@@ -363,22 +433,43 @@ namespace HVR.Vixxy.Editor
                     .SelectMany(transform => transform.GetComponents<HVRMeasure>())
                     .ToList();
 
-                var addresses = HVR_VixxyUtil.FindAllMeasurementAddresses(allMeasurements);
-                if (addresses.Count > 0)
-                {
-                    addresses.Sort();
+                AddGroup(root, HVRVixxyLocalizationPhrase.Measurements, HVR_VixxyUtil.FindAllMeasurementAddresses(allMeasurements));
 
-                    var parent = new AdvancedDropdownItem(HVRVixxyLocalizationPhrase.Measurements);
-                    foreach (var address in addresses)
+                var results = new List<string>();
+                foreach (var aggregator in allApplicableTransforms.SelectMany(transform => transform.GetComponents<HVRVixxyAggregator>()))
+                {
+                    foreach (var variable in aggregator.variables)
                     {
-                        parent.AddChild(NewAdvancedDropdownItem(address, address));
+                        if (variable.output.TryResolvePath(out var address) && !results.Contains(address)) results.Add(address);
                     }
-                    root.AddChild(parent);
                 }
+                AddGroup(root, HVRVixxyLocalizationPhrase.AggregatorsLabel, results);
             }
 
             return root;
         }
+
+        private static List<string> AddressesFrom(VAggregatorAddresses addresses, VAddressSource source)
+        {
+            return addresses.Known.Where(known => known.source == source).Select(known => known.address).ToList();
+        }
+
+        private static void AddGroup(AdvancedDropdownItem root, string label, List<string> addresses)
+        {
+            if (addresses.Count == 0) return;
+
+            addresses.Sort();
+            var parent = new AdvancedDropdownItem(label);
+            foreach (var address in addresses)
+            {
+                parent.AddChild(NewAdvancedDropdownItem(address, address));
+            }
+            root.AddChild(parent);
+        }
+
+        /// The items of the list, for tests.
+        internal static AdvancedDropdownItem BuildFor(HVRVixxyControl control) => new VAddressSelection(new AdvancedDropdownState(), HVRCommsUtil.GetAvatar(control), control, null).BuildRoot();
+        internal static AdvancedDropdownItem BuildInputs(VAggregatorAddresses inputs) => new VAddressSelection(new AdvancedDropdownState(), inputs, null).BuildRoot();
 
         private static AdvancedDropdownItem CreateVisemeDropdown()
         {
@@ -402,7 +493,7 @@ namespace HVR.Vixxy.Editor
             return parent;
         }
 
-        private static AdvancedDropdownItem NewAdvancedDropdownItem(string name, string displayName)
+        internal static AdvancedDropdownItem NewAdvancedDropdownItem(string name, string displayName)
         {
             var constructor = typeof(AdvancedDropdownItem).GetConstructor(
                 BindingFlags.Instance | BindingFlags.NonPublic,
@@ -417,10 +508,15 @@ namespace HVR.Vixxy.Editor
             _onSelected?.Invoke(item.name);
         }
 
-        public static void Show(Rect buttonRect, Component contextNullable, Action<string> onSelected)
+        public static void Show(Rect buttonRect, Component contextNullable, HVRVixxyControl control, Action<string> onSelected)
         {
-            var dropdown = new VAddressSelection(new AdvancedDropdownState(), contextNullable, onSelected);
+            var dropdown = new VAddressSelection(new AdvancedDropdownState(), contextNullable, control, onSelected);
             dropdown.Show(buttonRect);
+        }
+
+        internal static void ShowInputs(Rect buttonRect, VAggregatorAddresses inputs, Action<string> onSelected)
+        {
+            new VAddressSelection(new AdvancedDropdownState(), inputs, onSelected).Show(buttonRect);
         }
     }
 }

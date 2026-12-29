@@ -62,12 +62,15 @@
         public const string VoiceGainLabel = "Voice Gain";
         public const string MenuItemLabel = "Menu Item";
         public const string MenuItemNewGameObjectLabel = "Menu Item (new GameObject)";
+        public const string CalculateNewValuesLabel = "Calculate new values...";
         public const string FaceTrackingLabel = "Face Tracking";
         public const string EyeTrackingLabel = "Eye Tracking";
         public const string AddArbitraryBlendshapeLabel = "Add arbitrary blendshape";
         public const string AddLabel = "Add";
         public const string SampleValueFromSceneLabel = "Sample value from scene";
         public const string Measurements = "Measurements";
+        public const string AggregatorsLabel = "Calculated values";
+        public const string ControlsLabel = "Controls";
         public const string ComponentCondition = "Component condition";
     }
 }

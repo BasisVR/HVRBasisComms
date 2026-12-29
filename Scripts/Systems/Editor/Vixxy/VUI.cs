@@ -417,8 +417,8 @@ namespace HVR.Vixxy.Editor
             return dropdown;
         }
 
-        /// The address selector: a path text field, an asset field, and a button to clear both.
-        internal static VisualElement AddressSelector(SerializedObject serializedObject, string addressPropertyPath)
+        /// The address selector: a path text field, an asset field, and a button to clear both. Only the two fields when it is part of another row.
+        internal static VisualElement AddressSelector(SerializedObject serializedObject, string addressPropertyPath, bool onlyFields = false)
         {
             var property = serializedObject.FindProperty(addressPropertyPath);
             var assetSp = property.FindPropertyRelative(nameof(HVRAddressSelector.asset));
@@ -427,7 +427,7 @@ namespace HVR.Vixxy.Editor
             var pathPath = pathSp.propertyPath;
 
             var row = Row();
-            row.Add(Fixed("Address", 100));
+            if (!onlyFields) row.Add(Fixed("Address", 100));
             var pathField = Bare(pathSp);
             var resolvedField = new TextField { isReadOnly = true };
             resolvedField.style.flexGrow = 1;
@@ -452,10 +452,22 @@ namespace HVR.Vixxy.Editor
                 clear.SetEnabled(!string.IsNullOrWhiteSpace(path) || asset != null);
             }
 
+            if (onlyFields)
+            {
+                // There is little space: their width must not depend on what they contain. Addresses are long, so they get more of it.
+                foreach (var field in new VisualElement[] { pathField, resolvedField, assetField })
+                {
+                    field.style.flexGrow = field == assetField ? 2 : 3;
+                    field.style.flexShrink = 1;
+                    field.style.flexBasis = 0;
+                    field.style.minWidth = 0;
+                }
+            }
+
             row.Add(pathField);
             row.Add(resolvedField);
             row.Add(assetField);
-            row.Add(clear);
+            if (!onlyFields) row.Add(clear);
             row.TrackPropertyValue(pathSp, _ => Refresh());
             row.TrackPropertyValue(assetSp, _ => Refresh());
             row.schedule.Execute(Refresh).ExecuteLater(0);

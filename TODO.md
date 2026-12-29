@@ -38,7 +38,8 @@ Things that remain to be done in Vixxy:
   - ⬜ Add effect triggers, such as audio and particle systems.
 - ✅ Add interpolation setting at the network level (for sliders and some hardware addresses).
   - ⬜ Add a configuration or heuristic or UI warning to choose the interpolation setting of a control.
-- ⬜ Add aggregators (conditionals).
+- ✅ Add aggregators.
+  - ⬜ Add conditionals to aggregators.
 - ✅ Add filters.
   - ✅ Add Linear move towards value filter.
   - ✅ Add Smooth towards value filter.
