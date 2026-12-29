@@ -1,8 +1,12 @@
 ﻿using Unity.Scripting.LifecycleManagement;
+using System;
 using System.Collections.Generic;
+using HVR.Basis.Comms;
+using Newtonsoft.Json;
 
 namespace HVR.Osushi
 {
+    [JsonObject(ItemNullValueHandling = NullValueHandling.Ignore)]
     internal class OsushiNode
     {
         public string DESCRIPTION;
@@ -10,7 +14,30 @@ namespace HVR.Osushi
         public int ACCESS;
         public string TYPE;
         public List<object> VALUE;
+        /// One for each value. Only present when it is known.
+        public List<OsushiRange> RANGE;
         public Dictionary<string, OsushiNode> CONTENTS;
+        /// Where VALUE is read from when a program asks for it. Null if VALUE does not come from the avatar.
+        [JsonIgnore] public HVRVariableStore.ListenerState Current;
+    }
+
+    internal struct OsushiRange
+    {
+        public float MIN;
+        public float MAX;
+
+        public OsushiRange Including(OsushiRange other) => new OsushiRange { MIN = Math.Min(MIN, other.MIN), MAX = Math.Max(MAX, other.MAX) };
+    }
+
+    /// A value of the avatar which can be set.
+    internal struct OsushiInput
+    {
+        public OsushiRange Range;
+        /// What it does, for people. Null if it is not known.
+        public string Description;
+        public HVRVariableStore.ListenerState Current;
+
+        public OsushiInput Including(OsushiInput other) => new OsushiInput { Range = Range.Including(other.Range), Description = Description ?? other.Description, Current = Current };
     }
 
     [NoAutoStaticsCleanup]

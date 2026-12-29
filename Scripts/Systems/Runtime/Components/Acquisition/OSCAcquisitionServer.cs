@@ -43,18 +43,22 @@ namespace HVR.Basis.Comms
         private BasisVrcftNativeFaceDecoder _nativeFace;
         private float _lastNativeFaceTime = float.NegativeInfinity;
         private readonly BasisEyeLidPlausibility _eyeLids = new BasisEyeLidPlausibility();
-        private const string EyeLidLeftPath = FaceTrackingParameterPrefix + "EyeLidLeft", EyeLidRightPath = FaceTrackingParameterPrefix + "EyeLidRight", EyeLidPath = FaceTrackingParameterPrefix + "EyeLid";
         public static bool OscEyeLidsValid;
-        [NoAutoStaticsCleanup] private static readonly Predicate<SimpleOSC.OSCMessage> IsEyeLidParameter = m => m.path == EyeLidLeftPath || m.path == EyeLidRightPath || m.path == EyeLidPath;
+        [NoAutoStaticsCleanup] private static readonly Predicate<SimpleOSC.OSCMessage> IsEyeLidParameter = m => InfoOf(m).IsEyeLid;
         private const float NativeFacePrioritySeconds = 1f;
-        private const string FaceTrackingParameterPrefix = "/avatar/parameters/FT/v2/";
         [NoAutoStaticsCleanup] private static readonly Predicate<SimpleOSC.OSCMessage> IsFaceTrackingParameter =
-            m => m.path != null && m.path.StartsWith(FaceTrackingParameterPrefix, StringComparison.Ordinal);
+            m => InfoOf(m).IsFaceTracking;
+        /// The messages that were received all come with it.
+        private static OscPathInfo InfoOf(in SimpleOSC.OSCMessage message) => message.PathInfo ?? new OscPathInfo(message.path ?? string.Empty);
         private readonly object _queryLock = new object();
         private OsushiNode _oscQueryRoot;
         private readonly Dictionary<EntityId, SubscriptionSnapshot> _subscriptionSnapshots = new Dictionary<EntityId, SubscriptionSnapshot>();
         private readonly Dictionary<string, int> _exactSubscriptionCounts = new Dictionary<string, int>(StringComparer.Ordinal);
         private readonly Dictionary<string, int> _prefixSubscriptionCounts = new Dictionary<string, int>(StringComparer.Ordinal);
+        /// By owner: two avatars have addresses at the same time while one replaces the other.
+        private readonly Dictionary<EntityId, Dictionary<string, OsushiInput>> _avatarAddresses = new Dictionary<EntityId, Dictionary<string, OsushiInput>>();
+        /// The nodes which are only there for the addresses of the avatar, by path.
+        private readonly Dictionary<string, OsushiNode> _avatarNodes = new Dictionary<string, OsushiNode>(StringComparer.Ordinal);
 
         public static void Simulate()
         {
@@ -191,16 +195,17 @@ namespace HVR.Basis.Comms
             for (int i = 0; i < count; i++)
             {
                 SimpleOSC.OSCMessage message = messages[i];
-                if (message.path == null || !message.path.StartsWith(FaceTrackingParameterPrefix, StringComparison.Ordinal)) continue;
-                if (!IsEyeLidParameter(message))
+                OscPathInfo info = InfoOf(message);
+                if (!info.IsFaceTracking) continue;
+                if (!info.IsEyeLid)
                 {
                     _eyeLids.FaceSample(now);
                     continue;
                 }
                 hasLid = true;
-                if (message.arguments != null && message.arguments.Length > 0 && message.arguments[0] is float lid)
+                if (message.TryGetFirstFloat(out float lid))
                 {
-                    _eyeLids.LidSample(now, message.path != EyeLidRightPath, message.path != EyeLidLeftPath, lid);
+                    _eyeLids.LidSample(now, info.IsLeftEyeLid, info.IsRightEyeLid, lid);
                 }
                 else
                 {
@@ -331,8 +336,14 @@ namespace HVR.Basis.Comms
                 EnsureOscQueryRoot();
                 OsushiNode leaf = EnsureQueryNode(normalizedAddress);
                 leaf.ACCESS = PublishAccess;
-                leaf.TYPE = typeTag;
+                leaf.TYPE = typeTag.Substring(1); // Unlike in a message, there is no comma
                 leaf.VALUE = BuildQueryValues(values);
+                if (_avatarNodes.Remove(normalizedAddress)) // It stays when the avatar changes, like any published value
+                {
+                    leaf.RANGE = null;
+                    leaf.DESCRIPTION = null;
+                    leaf.Current = null;
+                }
             }
 
             if (_client != null)
@@ -396,6 +407,90 @@ namespace HVR.Basis.Comms
             }
         }
 
+        /// Shows in OSCQuery the paths that the avatar listens to. Replaces the previous ones of that owner; null if there are none anymore.
+        internal static void SetAvatarAddresses(EntityId ownerId, Dictionary<string, OsushiInput> inputsByPath)
+        {
+            if (_sceneInstance == null) return;
+
+            // The programs which already read what the avatar has need to know that there is more.
+            if (_sceneInstance.UpdateAvatarAddresses(ownerId, inputsByPath) && _sceneInstance._lastWakeUp != null)
+            {
+                _sceneInstance.SendWakeUpMessage(_sceneInstance._lastWakeUp);
+            }
+        }
+
+        /// Returns true if something is new.
+        private bool UpdateAvatarAddresses(EntityId ownerId, Dictionary<string, OsushiInput> inputsByPath)
+        {
+            lock (_queryLock)
+            {
+                EnsureOscQueryRoot();
+                if (inputsByPath == null || inputsByPath.Count == 0) _avatarAddresses.Remove(ownerId);
+                else _avatarAddresses[ownerId] = inputsByPath;
+
+                Dictionary<string, OsushiInput> all = new Dictionary<string, OsushiInput>(StringComparer.Ordinal);
+                foreach (Dictionary<string, OsushiInput> inputs in _avatarAddresses.Values)
+                {
+                    foreach (KeyValuePair<string, OsushiInput> pair in inputs)
+                    {
+                        all[pair.Key] = all.TryGetValue(pair.Key, out OsushiInput other) ? other.Including(pair.Value) : pair.Value;
+                    }
+                }
+
+                foreach (string path in new List<string>(_avatarNodes.Keys))
+                {
+                    if (!all.ContainsKey(path)) RemoveAvatarNode(path);
+                }
+
+                bool isAnyNew = false;
+                foreach (KeyValuePair<string, OsushiInput> pair in all)
+                {
+                    isAnyNew |= SetAvatarNode(pair.Key, pair.Value);
+                }
+                return isAnyNew;
+            }
+        }
+
+        private bool SetAvatarNode(string path, OsushiInput input)
+        {
+            if (!_avatarNodes.TryGetValue(path, out OsushiNode node))
+            {
+                node = EnsureQueryNode(path);
+                // Face tracking, published values and the chat box are already described.
+                bool isDescribed = node.TYPE != null || node.VALUE != null || (node.ACCESS != 0 && !_exactSubscriptionCounts.ContainsKey(path));
+                if (isDescribed) return false;
+
+                _avatarNodes[path] = node;
+                node.ACCESS = PublishAccess;
+                node.TYPE = "f";
+                node.Current = input.Current;
+            }
+            else if (node.RANGE[0].MIN == input.Range.MIN && node.RANGE[0].MAX == input.Range.MAX && node.DESCRIPTION == input.Description)
+            {
+                return false;
+            }
+
+            node.RANGE = new List<OsushiRange> { input.Range };
+            node.DESCRIPTION = input.Description;
+            return true;
+        }
+
+        private void RemoveAvatarNode(string path)
+        {
+            OsushiNode node = _avatarNodes[path];
+            _avatarNodes.Remove(path);
+            node.TYPE = null;
+            node.VALUE = null;
+            node.RANGE = null;
+            node.DESCRIPTION = null;
+            node.Current = null;
+            bool isStillListenedTo = _exactSubscriptionCounts.ContainsKey(path); // By a script
+            node.ACCESS = isStillListenedTo ? SubscriptionAccess : 0;
+            if (isStillListenedTo) return;
+
+            if (!_prefixSubscriptionCounts.ContainsKey(path)) PruneQueryNode(path);
+        }
+
         public void ClearSubscriptions(EntityId ownerId)
         {
             lock (_queryLock)
@@ -440,8 +535,20 @@ namespace HVR.Basis.Comms
             lock (_queryLock)
             {
                 EnsureOscQueryRoot();
+                UpdateAvatarValues();
                 OsushiNode payload = ResolveExactQueryNode(rawUrl);
                 return payload == null ? null : JsonConvert.SerializeObject(payload, Formatting.Indented);
+            }
+        }
+
+        /// The values are only read when a program asks, on the thread which answers it: following them costs nothing.
+        private void UpdateAvatarValues()
+        {
+            foreach (OsushiNode node in _avatarNodes.Values)
+            {
+                float value = node.Current == null ? 0f : System.Threading.Volatile.Read(ref node.Current.value);
+                // JSON has no infinity
+                node.VALUE = new List<object> { Math.Clamp(value, float.MinValue, float.MaxValue) };
             }
         }
 
@@ -712,7 +819,7 @@ namespace HVR.Basis.Comms
             PruneQueryNode(_oscQueryRoot, segments, 0);
         }
 
-        private static bool PruneQueryNode(OsushiNode current, string[] segments, int index)
+        private bool PruneQueryNode(OsushiNode current, string[] segments, int index)
         {
             if (current == null || current.CONTENTS == null || index >= segments.Length)
             {
@@ -737,7 +844,7 @@ namespace HVR.Basis.Comms
             }
 
             bool childEmpty = PruneQueryNode(child, segments, index + 1);
-            if (childEmpty && CanRemoveNode(child))
+            if (childEmpty && CanRemoveNode(child) && !_prefixSubscriptionCounts.ContainsKey(child.FULL_PATH))
             {
                 current.CONTENTS.Remove(segment);
             }

@@ -31,8 +31,8 @@ namespace HVR.Basis.Comms
             }
 
             _initialized = true;
-            BasisOscService.MessageReceived -= OnOscMessageReceived;
-            BasisOscService.MessageReceived += OnOscMessageReceived;
+            // EyeHeightAddress is the only one of our addresses that can be written.
+            BasisOscService.ListenToPath(EyeHeightAddress, OnOscMessageReceived);
             BasisLocalPlayer.OnLocalAvatarChanged -= OnLocalAvatarChanged;
             BasisLocalPlayer.OnLocalAvatarChanged += OnLocalAvatarChanged;
             OnLocalAvatarChanged();

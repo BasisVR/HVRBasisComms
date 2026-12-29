@@ -137,8 +137,8 @@ namespace HVR.Vixxy
         }
 
 
-        /// Generates a path-like string, which is like a relative path, but adds a "//N" suffix whenever a member of the path has a
-        /// sibling of the same name. The first gets no suffix, the second gets "//1", the third gets "//2", etc.<br/>
+        /// Generates a path-like string, which is like a relative path, but adds a "$N" suffix whenever a member of the path has a
+        /// sibling of the same name. The first gets no suffix, the second gets "$1", the third gets "$2", etc.<br/>
         /// This path-like string is not meant to be used to resolve the transform back, it is used to generate addresses.
         public static string GenerateRelativeLikePath(Transform root, Transform child)
         {
@@ -168,7 +168,7 @@ namespace HVR.Vixxy
                 }
             }
 
-            var thisLevel = increment == 0 ? currentChildName : $"{currentChildName}//{increment}";
+            var thisLevel = increment == 0 ? currentChildName : $"{currentChildName}${increment}";
 
             if (child.parent != rootNullable && child.parent != null) return $"{GenerateMashPathInternal(rootNullable, child.parent)}/{thisLevel}";
 

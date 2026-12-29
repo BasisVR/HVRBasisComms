@@ -1,5 +1,6 @@
 using System;
 using Basis.Scripts.BasisSdk;
+using HVR.Vixxy;
 using UnityEngine;
 
 namespace HVR.Basis.Comms
@@ -16,6 +17,9 @@ namespace HVR.Basis.Comms
         private bool _alreadyInitialized;
         private FaceTrackingActivityRelay _activityRelay;
         private EntityId _oscOwnerId;
+
+        /// True if what is received reaches the avatar. Only for the wearer.
+        internal bool IsReceiving => _alreadyInitialized;
 
         private void Awake()
         {
@@ -40,6 +44,7 @@ namespace HVR.Basis.Comms
             BasisOscService.RegisterAddressReceiver(_oscOwnerId, OnOscAddressUpdated);
             BasisOscService.UpdateSubscriptions(_oscOwnerId, true, Array.Empty<string>(), Array.Empty<string>());
             _alreadyInitialized = true;
+            TellVixxy();
         }
 
         private void OnDestroy()
@@ -53,7 +58,17 @@ namespace HVR.Basis.Comms
             {
                 BasisOscService.UnregisterAddressReceiver(_oscOwnerId);
                 BasisOscService.ClearSubscriptions(_oscOwnerId);
+                _alreadyInitialized = false;
+                TellVixxy();
             }
+        }
+
+        /// The addresses of Vixxy are shown to other programs only while they can be received.
+        private void TellVixxy()
+        {
+            if (avatar == null) return;
+            var orchestrator = avatar.GetComponentInChildren<HVRVixxyOrchestrator>(true);
+            if (orchestrator != null) orchestrator.PassOscAddressesChanged();
         }
 
         private void OnOscAddressUpdated(int address, float value)

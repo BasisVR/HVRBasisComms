@@ -414,6 +414,64 @@ namespace HVR.Basis.Comms.Tests
         }
 
         [Test]
+        public void PublishedValues_HaveATypeWithoutComma_InOscQuery()
+        {
+            AssertPublishedType("f", OscData.Float32(0.5f));
+            AssertPublishedType("i", OscData.Int32(1));
+            AssertPublishedType("s", OscData.String("a,b"));
+            AssertPublishedType("T", OscData.Boolean(true));
+            AssertPublishedType("F", OscData.Boolean(false));
+            AssertPublishedType("sTF", OscData.String("hello"), OscData.Boolean(true), OscData.Boolean(false));
+            AssertPublishedType("f[is]", OscData.Float32(0.5f), OscData.ArrayValue(OscData.Int32(1), OscData.String("hello")));
+            AssertPublishedType("");
+        }
+
+        private static void AssertPublishedType(string expected, params OscData[] values)
+        {
+            DestroySceneInstance();
+            // Contact receivers and haptics publish there, which is where VRCFaceTracking reads the types.
+            BasisOscService.PublishValues("/avatar/parameters/Published", values);
+
+            System.Type serverType = GetServerType();
+            MonoBehaviour sceneInstance = (MonoBehaviour)GetSceneInstanceField(serverType).GetValue(null);
+            try
+            {
+                object rootNode = serverType.GetField("_oscQueryRoot", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(sceneInstance);
+                object leaf = ResolveNode(rootNode, "avatar", "parameters", "Published");
+                Assert.That((string)leaf.GetType().GetField("TYPE").GetValue(leaf), Is.EqualTo(expected));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(sceneInstance.gameObject);
+            }
+        }
+
+        [Test]
+        public void OscQuery_LeavesOutEmptyFields_ButNotEmptyValues()
+        {
+            DestroySceneInstance();
+            BasisOscService.PublishValues("/avatar/parameters/Published", new[] { OscData.Nil(), OscData.String(""), OscData.Int32(0), OscData.Boolean(false) });
+
+            System.Type serverType = GetServerType();
+            MonoBehaviour sceneInstance = (MonoBehaviour)GetSceneInstanceField(serverType).GetValue(null);
+            try
+            {
+                MethodInfo respond = serverType.GetMethod("GetOscQueryResponse", BindingFlags.NonPublic | BindingFlags.Instance);
+                string everything = (string)respond.Invoke(sceneInstance, new object[] { "/" });
+                Assert.That(everything, Does.Contain("/chatbox/input"));
+                Assert.That(everything, Does.Not.Match("\": *null"));
+
+                string published = (string)respond.Invoke(sceneInstance, new object[] { "/avatar/parameters/Published" });
+                Assert.That(published, Does.Match(@"""VALUE"": \[\s*null,\s*"""",\s*0,\s*false\s*\]"));
+                Assert.That(published, Does.Not.Contain("CONTENTS"));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(sceneInstance.gameObject);
+            }
+        }
+
+        [Test]
         public void BasisOscService_PublishesValuesIntoNodeMap()
         {
             DestroySceneInstance();
@@ -444,7 +502,7 @@ namespace HVR.Basis.Comms.Tests
 
                 System.Type nodeType = leaf.GetType();
                 Assert.That((string)nodeType.GetField("FULL_PATH").GetValue(leaf), Is.EqualTo("/avatar/parameters/Custom/TestNode"));
-                Assert.That((string)nodeType.GetField("TYPE").GetValue(leaf), Is.EqualTo(",fs"));
+                Assert.That((string)nodeType.GetField("TYPE").GetValue(leaf), Is.EqualTo("fs"));
 
                 IList values = (IList)nodeType.GetField("VALUE").GetValue(leaf);
                 Assert.That(values.Count, Is.EqualTo(2));
@@ -792,10 +850,10 @@ namespace HVR.Basis.Comms.Tests
                 Assert.That(scalingAllowed, Is.Not.Null);
 
                 Assert.That((string)eyeHeight.GetType().GetField("FULL_PATH").GetValue(eyeHeight), Is.EqualTo("/avatar/eyeheight"));
-                Assert.That((string)eyeHeight.GetType().GetField("TYPE").GetValue(eyeHeight), Is.EqualTo(",f"));
-                Assert.That((string)eyeHeightMin.GetType().GetField("TYPE").GetValue(eyeHeightMin), Is.EqualTo(",f"));
-                Assert.That((string)eyeHeightMax.GetType().GetField("TYPE").GetValue(eyeHeightMax), Is.EqualTo(",f"));
-                Assert.That((string)scalingAllowed.GetType().GetField("TYPE").GetValue(scalingAllowed), Is.EqualTo(",T"));
+                Assert.That((string)eyeHeight.GetType().GetField("TYPE").GetValue(eyeHeight), Is.EqualTo("f"));
+                Assert.That((string)eyeHeightMin.GetType().GetField("TYPE").GetValue(eyeHeightMin), Is.EqualTo("f"));
+                Assert.That((string)eyeHeightMax.GetType().GetField("TYPE").GetValue(eyeHeightMax), Is.EqualTo("f"));
+                Assert.That((string)scalingAllowed.GetType().GetField("TYPE").GetValue(scalingAllowed), Is.EqualTo("T"));
 
                 IList minValues = (IList)eyeHeightMin.GetType().GetField("VALUE").GetValue(eyeHeightMin);
                 IList maxValues = (IList)eyeHeightMax.GetType().GetField("VALUE").GetValue(eyeHeightMax);

@@ -1,6 +1,27 @@
 Changelog
 =====
 
+## 1.0.3 - 2026-12-30
+
+*Authored by Haï~*
+
+New additions:
+- OSCQuery now shows the addresses of the wearer's avatar, so that other programs can find them: those of Vixxy controls, and the inputs of HVR Calculate New Values that come from outside of the avatar.
+  - Each has its type, its range, its current value, and the title of its menu item as the description.
+  - Addresses which are provided by the system, measured, or calculated are not shown.
+
+Modifications in existing HVR.Basis systems:
+- Receiving OSC messages which have a single float or bool, such as face tracking, no longer allocates memory, and takes less time on the main thread.
+
+Fixes:
+- Fix a malformed OSC packet was filling the memory.
+- Fix a tiny OSC packet could use gigabytes of memory for a moment, by announcing more data than it has.
+- Fix a group of addresses subscribed by prefix was disappearing from OSCQuery when the last address subscribed in that group was removed.
+- Fix types in OSCQuery were starting with a comma, which other programs do not recognize.
+- Fix empty fields in OSCQuery were written as null, which some programs fail to read.
+- Fix Vixxy controls without a chosen address were sharing the same value when their objects have the same name.
+  - The first of these objects keeps its saved value. The others start from their default value.
+
 ## 1.0.2 - 2026-12-30
 
 Fixes:

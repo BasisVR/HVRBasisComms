@@ -208,7 +208,7 @@ namespace HVR.Vixxy
 
         public string CalculateAddress()
         {
-            return address.TryResolvePath(out var resolvedPath) ? resolvedPath : GenerateAddressFromPath();
+            return address.TryResolvePath(out var resolvedPath) ? resolvedPath : HVRAddress.GenerateAddressFromPath(this, orchestrator.Context());
         }
 
         public List<Object> ListAssets()
@@ -278,14 +278,6 @@ namespace HVR.Vixxy
         {
             WasAvatarReadyApplied = true;
             IsWearer = isWearer;
-        }
-
-        private string GenerateAddressFromPath()
-        {
-            var componentIndex = Array.IndexOf(transform.GetComponents<HVRVixxyControl>(), this);
-            var path = HVR_VixxyUtil.ResolveRelativePath(orchestrator.Context().transform, transform);
-            var newAddress = $"{path}@{HVR_VixxyUtil.SimpleSha1(path)}+{componentIndex}";
-            return newAddress;
         }
 
         /// Called by the Editor when a serialized property changes due to live edits. This is not to be invoked by anything else.
