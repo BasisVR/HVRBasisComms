@@ -16,11 +16,13 @@ namespace HVR.Basis.Comms
     [NoAutoStaticsCleanup]
     public static class HVRCommsUpdateDriver
     {
+        private static readonly TickList<Action> Measures = new();
         private static readonly TickList<HVRVixxyOrchestrator> Orchestrators = new();
         private static readonly TickList<FaceTrackingActivityRelay> ActivityRelays = new();
         private static readonly TickList<HVRVariableNetworking> VariableNetworkers = new();
         private static readonly TickList<EyeTrackingBoneActuation> EyeActuations = new();
 
+        private static readonly ProfilerMarker MeasureMarker = new ProfilerMarker("HVRComms.Measure");
         private static readonly ProfilerMarker VixxyMarker = new ProfilerMarker("HVRComms.VixxyOrchestrator");
         private static readonly ProfilerMarker LayeredControlMarker = new ProfilerMarker("HVRComms.BasisLayeredControl");
         private static readonly ProfilerMarker ComponentConditionMarker = new ProfilerMarker("HVRComms.ComponentCondition");
@@ -28,6 +30,10 @@ namespace HVR.Basis.Comms
         private static readonly ProfilerMarker ActivityMarker = new ProfilerMarker("HVRComms.FaceTrackingActivity");
         private static readonly ProfilerMarker VariableNetworkingMarker = new ProfilerMarker("HVRComms.VariableNetworking");
         private static readonly ProfilerMarker EyeActuationMarker = new ProfilerMarker("HVRComms.EyeTrackingBoneActuation");
+
+        /// HVRMeasure registers its own private tick, so that the method does not need to be visible here.
+        internal static void RegisterMeasure(Action tick) => Measures.Add(tick);
+        internal static void UnregisterMeasure(Action tick) => Measures.Remove(tick);
 
         internal static void Register(HVRVixxyOrchestrator instance) => Orchestrators.Add(instance);
         internal static void Unregister(HVRVixxyOrchestrator instance) => Orchestrators.Remove(instance);
@@ -54,12 +60,13 @@ namespace HVR.Basis.Comms
         }
 
         /// <summary>
-        /// Eye actuation, Vixxy orchestration and face-tracking activity, in that order.
+        /// Measures, eye actuation, Vixxy orchestration and face-tracking activity, in that order.
         /// Vixxy actuates blendshapes/materials here, so this must run before BasisBlendShapeDriver
         /// and before the avatar renders.
         /// </summary>
         public static void SimulateActuators()
         {
+            SimulateMeasures();
             SimulateEyeActuations();
             SimulateOrchestrators();
             SimulateLayeredControls();
@@ -67,6 +74,20 @@ namespace HVR.Basis.Comms
             SimulateMeshRegions();
             SimulateActivityRelays();
             HVRVixxyPersistentStore.Tick();
+        }
+
+        /// Runs first, so that the measured values drive the controls within the same frame.
+        public static void SimulateMeasures()
+        {
+            using (MeasureMarker.Auto())
+            {
+                var items = Measures.Snapshot(out var count);
+                for (var i = 0; i < count; i++)
+                {
+                    try { items[i](); }
+                    catch (Exception ex) { BasisDebug.LogError($"HVRMeasure update failed: {ex}"); }
+                }
+            }
         }
 
         public static void SimulateEyeActuations()
