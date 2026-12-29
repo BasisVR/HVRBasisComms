@@ -85,7 +85,10 @@ namespace HVR.Basis.Comms
                 for (var i = 0; i < count; i++)
                 {
                     try { items[i](); }
-                    catch (Exception ex) { BasisDebug.LogError($"HVRMeasure update failed: {ex}"); }
+                    catch (Exception ex)
+                    {
+                        if (Measures.IsFirstFailure(items[i])) BasisDebug.LogError($"HVRMeasure update failed: {ex}", BasisDebug.LogTag.Avatar);
+                    }
                 }
             }
         }
@@ -98,7 +101,10 @@ namespace HVR.Basis.Comms
                 for (var i = 0; i < count; i++)
                 {
                     try { items[i].SimulateTick(); }
-                    catch (Exception ex) { BasisDebug.LogError($"EyeTrackingBoneActuation update failed: {ex}"); }
+                    catch (Exception ex)
+                    {
+                        if (EyeActuations.IsFirstFailure(items[i])) BasisDebug.LogError($"EyeTrackingBoneActuation update failed: {ex}", BasisDebug.LogTag.Avatar);
+                    }
                 }
             }
         }
@@ -111,7 +117,10 @@ namespace HVR.Basis.Comms
                 for (var i = 0; i < count; i++)
                 {
                     try { items[i].SimulateTick(); }
-                    catch (Exception ex) { BasisDebug.LogError($"HVRVixxyOrchestrator update failed: {ex}"); }
+                    catch (Exception ex)
+                    {
+                        if (Orchestrators.IsFirstFailure(items[i])) BasisDebug.LogError($"HVRVixxyOrchestrator update failed: {ex}", BasisDebug.LogTag.Avatar);
+                    }
                 }
             }
         }
@@ -177,7 +186,10 @@ namespace HVR.Basis.Comms
                 for (var i = 0; i < count; i++)
                 {
                     try { items[i].SimulateTick(); }
-                    catch (Exception ex) { BasisDebug.LogError($"FaceTrackingActivityRelay update failed: {ex}"); }
+                    catch (Exception ex)
+                    {
+                        if (ActivityRelays.IsFirstFailure(items[i])) BasisDebug.LogError($"FaceTrackingActivityRelay update failed: {ex}", BasisDebug.LogTag.Avatar);
+                    }
                 }
             }
         }
@@ -196,7 +208,10 @@ namespace HVR.Basis.Comms
                 for (var i = 0; i < count; i++)
                 {
                     try { items[i].SimulateTick(deltaTime); }
-                    catch (Exception ex) { BasisDebug.LogError($"HVRVariableNetworking update failed: {ex}"); }
+                    catch (Exception ex)
+                    {
+                        if (VariableNetworkers.IsFirstFailure(items[i])) BasisDebug.LogError($"HVRVariableNetworking update failed: {ex}", BasisDebug.LogTag.Avatar);
+                    }
                 }
             }
         }
@@ -211,6 +226,10 @@ namespace HVR.Basis.Comms
             private T[] _array = Array.Empty<T>();
             private int _count;
             private bool _dirty;
+            private HashSet<T> _failed;
+
+            /// True once per registered item, so that an item which throws every frame is only logged once.
+            public bool IsFirstFailure(T item) => (_failed ??= new HashSet<T>()).Add(item);
 
             public void Add(T item)
             {
@@ -220,7 +239,9 @@ namespace HVR.Basis.Comms
 
             public void Remove(T item)
             {
-                if (_items.Remove(item)) _dirty = true;
+                if (!_items.Remove(item)) return;
+                _dirty = true;
+                _failed?.Remove(item);
             }
 
             public T[] Snapshot(out int count)

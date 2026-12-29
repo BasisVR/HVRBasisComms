@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
 using System.Reflection;
+using System.Text.RegularExpressions;
 using Basis.Scripts.BasisSdk;
 using HVR.Basis.Comms;
+using HVR.Basis.Comms.HVRUtility;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.TestTools;
@@ -12,7 +14,7 @@ using Object = UnityEngine.Object;
 
 namespace HVR.Basis.Comms.Tests
 {
-    /// Per-frame work driven by HVRCommsUpdateDriver, and the rules it has to follow: no allocation every frame.
+    /// Per-frame work driven by HVRCommsUpdateDriver, and the rules it has to follow: no logging or allocation every frame.
     public class HVRUpdateDriverTests
     {
         private readonly List<Object> _toDestroy = new();
@@ -58,6 +60,41 @@ namespace HVR.Basis.Comms.Tests
             target.transform.position = new Vector3(4f, 0f, 0f);
             HVRCommsUpdateDriver.SimulateMeasures();
             Assert.AreEqual(whenDisabled, measure.LastSentValue);
+        }
+
+        [Test]
+        public void A_tick_that_keeps_throwing_is_logged_once()
+        {
+            var calls = 0;
+            Action tick = () =>
+            {
+                calls++;
+                throw new InvalidOperationException("expected by the test");
+            };
+            HVRCommsUpdateDriver.RegisterMeasure(tick);
+            try
+            {
+                LogAssert.Expect(LogType.Error, new Regex("expected by the test"));
+                HVRCommsUpdateDriver.SimulateMeasures();
+                HVRCommsUpdateDriver.SimulateMeasures();
+                HVRCommsUpdateDriver.SimulateMeasures();
+
+                Assert.AreEqual(3, calls);
+                LogAssert.NoUnexpectedReceived();
+            }
+            finally
+            {
+                HVRCommsUpdateDriver.UnregisterMeasure(tick);
+            }
+        }
+
+        [Test]
+        public void A_protocol_error_is_logged_once_per_call_site()
+        {
+            LogAssert.Expect(LogType.Error, new Regex("repeated protocol error"));
+            for (var i = 0; i < 3; i++) HVRLogging.ProtocolError("repeated protocol error");
+
+            LogAssert.NoUnexpectedReceived();
         }
 
         [Test]
