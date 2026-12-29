@@ -54,6 +54,11 @@ namespace HVR.Basis.Comms
         public float transmissionDeltaSeconds = 0.05f;
         private const float UpgradeAddressesDeltaSeconds = 5f;
 
+        private static byte EncodeDeltaTime(float deltaTimeSeconds)
+        {
+            return (byte)Mathf.Min(deltaTimeSeconds / DeltaLocalIntToSeconds, byte.MaxValue);
+        }
+
         private static byte EncodeFloat(float value, HVRVariable variable)
         {
             var lerp01 = Mathf.InverseLerp(variable.min, variable.max, value);
@@ -350,7 +355,7 @@ namespace HVR.Basis.Comms
 
                     if (ContainsHighFrequency(L_addressIdsToValueToTransmit))
                     {
-                        _highFrequencyBytes[2] = (byte)(deltaTimeSinceLastTick / DeltaLocalIntToSeconds);
+                        _highFrequencyBytes[2] = EncodeDeltaTime(deltaTimeSinceLastTick);
 
                         var addressIds = _highFrequencyLayout.AddressIds;
                         var addressCount = addressIds.Count;
@@ -539,10 +544,7 @@ namespace HVR.Basis.Comms
             private readonly List<HVRPacket_UpdatedVariables_Mixed.Inner_UpdatedValue> L_tempOtherSerializedImmediately = new(); // is field due to PR guidelines
             private byte[] BuildUpdatedVariablesPacketOrNull(Dictionary<int, float> addressIdsToValueToTransmit, float deltaTimeSinceLastTick)
             {
-                var deltaLocalIntToSeconds = (int)(deltaTimeSinceLastTick / DeltaLocalIntToSeconds);
-                if (deltaLocalIntToSeconds > byte.MaxValue) deltaLocalIntToSeconds = byte.MaxValue;
-
-                var timingSteps = (byte)deltaLocalIntToSeconds;
+                var timingSteps = EncodeDeltaTime(deltaTimeSinceLastTick);
 
                 // In our system, we currently only handle floats (this may change in the future to support strings and Color).
                 // We do not handle booleans. Instead, this is what happens:
