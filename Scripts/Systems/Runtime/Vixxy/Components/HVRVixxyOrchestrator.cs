@@ -6,6 +6,8 @@ using Basis.Scripts.Networking;
 using Basis.Scripts.Networking.Receivers;
 using HVR.Basis.Comms;
 using HVR.Basis.Comms.HVRUtility;
+using HVR.Basis.Comms.OSC;
+using HVR.Osushi;
 using UnityEngine;
 
 namespace HVR.Vixxy
@@ -40,6 +42,8 @@ namespace HVR.Vixxy
 
         internal readonly List<HVRVixxyToBeNetworked> _toBeNetworked = new();
         private bool _needsReevaluateSystemAddresses;
+        private bool _oscAddressesNeedUpdating = true;
+        private bool _hasOscAddresses;
 
         // Basis-specific
         private HVRBasisBuiltInAddresses _builtInAddressesNullable;
@@ -148,6 +152,7 @@ namespace HVR.Vixxy
         private readonly HashSet<int> L_systemAddresses = new(); // is field due to PR guidelines
         internal void SimulateTick()
         {
+            if (_oscAddressesNeedUpdating) UpdateOscAddresses();
             if (MayAggregatorUseHaveChanged()) PassAggregatorChanged();
             if (!_anythingNeedsUpdating && !_needsReevaluateSystemAddresses && _actuatorsToUpdateThisTick.Count == 0) return;
             if (ShouldSkipThisTick()) return;
@@ -425,6 +430,8 @@ namespace HVR.Vixxy
                 _addressIdToActuators.Add(addressId, newActuators);
             }
 
+            PassOscAddressesChanged();
+
             // When an actuator is added, it is scheduled to be updated for initialization purposes.
             _anythingNeedsUpdating = true;
             _addressesPassedSinceLastSimulate.Remove(addressId);
@@ -464,6 +471,7 @@ namespace HVR.Vixxy
                 }
             }
 
+            PassOscAddressesChanged();
             VariableStore.UnregisterAddresses(new []{ actuatorRegistrationToken.registeredAddressId }, actuatorRegistrationToken.registeredCallback);
 
             if (HVRAddress.IsSystemAddressId(actuatorRegistrationToken.registeredAddressId))
@@ -477,6 +485,7 @@ namespace HVR.Vixxy
             _aggregators.Add(aggregator);
             _aggregatorOrderNeedsUpdating = true;
             PassAggregatorChanged();
+            PassOscAddressesChanged();
 
             VariableStore.RegisterAddresses(aggregator.InputIds, aggregator.OnAddressUpdated);
             VariableStore.RegisterAddresses(new[] { aggregator.OutputId }, aggregator.OnAddressUpdated);
@@ -489,6 +498,7 @@ namespace HVR.Vixxy
             _aggregatorsInOrder.Remove(aggregator);
             _aggregatorOrderNeedsUpdating = true;
             PassAggregatorChanged(); // One that was refused may not be anymore
+            PassOscAddressesChanged();
 
             var isStillComputed = false;
             foreach (var other in _aggregators) isStillComputed |= other.OutputId == aggregator.OutputId;
@@ -509,6 +519,69 @@ namespace HVR.Vixxy
             foreach (var addressId in aggregator.InputIds)
             {
                 if (HVRAddress.IsSystemAddressId(addressId)) _needsReevaluateSystemAddresses = true;
+            }
+        }
+
+        /// What is shown in OSCQuery is updated on the next tick.
+        internal void PassOscAddressesChanged() => _oscAddressesNeedUpdating = true;
+
+        /// Shows the addresses which are meant to be set from outside of the avatar in OSCQuery, so that other programs can find them.
+        private void UpdateOscAddresses()
+        {
+            _oscAddressesNeedUpdating = false;
+            var inputs = IsReceivingOsc() ? FindOscAddresses() : null;
+            var hasAny = inputs != null && inputs.Count > 0;
+            if (!hasAny && !_hasOscAddresses) return;
+
+            _hasOscAddresses = hasAny;
+            OSCAcquisitionServer.SetAvatarAddresses(gameObject.GetEntityId(), inputs);
+        }
+
+        private bool IsReceivingOsc()
+        {
+            if (context == null) return false; // Not on an avatar
+            foreach (var acquisition in context.GetComponentsInChildren<OSCAcquisition>(true))
+            {
+                if (acquisition.IsReceiving) return true;
+            }
+            return false;
+        }
+
+        private Dictionary<string, OsushiInput> FindOscAddresses()
+        {
+            // The addresses are not always readable, such as the generated ones.
+            var descriptions = new Dictionary<int, string>();
+            foreach (var menuItem in context.GetComponentsInChildren<HVRVixxyMenuItem>(true))
+            {
+                if (!menuItem.TryResolveActualControl(out var control) || !control.IsInitialized) continue;
+                var title = menuItem.ResolveTitleOfAllChoices(control);
+                if (title != null) descriptions.TryAdd(control.AddressId, title);
+            }
+
+            var inputs = new Dictionary<string, OsushiInput>();
+            foreach (var pair in _addressIdToActuators)
+            {
+                if (HVRAddress.IsSystemAddressId(pair.Key) || IsMeasurementAddress(pair.Key) || IsComputedAddress(pair.Key)) continue;
+                foreach (var actuator in pair.Value)
+                {
+                    if (actuator is HVRVixxyControl control) Add(pair.Key, control.MinimumValue, control.MaximumValue);
+                }
+            }
+            foreach (var aggregator in _aggregators)
+            {
+                for (var i = 0; i < aggregator.InputIds.Length; i++)
+                {
+                    if (aggregator.IsExternalInput(i, out var min, out var max)) Add(aggregator.InputIds[i], min, max);
+                }
+            }
+            return inputs;
+
+            void Add(int addressId, float min, float max)
+            {
+                if (!OscPathInfo.TryGetPathOf(HVRAddress.ResolveKnownAddressFromId(addressId), out var path)) return;
+                descriptions.TryGetValue(addressId, out var description);
+                var input = new OsushiInput { Range = new OsushiRange { MIN = min, MAX = max }, Description = description, Current = VariableStore.FindState(addressId) };
+                inputs[path] = inputs.TryGetValue(path, out var other) ? other.Including(input) : input;
             }
         }
 
@@ -674,6 +747,7 @@ namespace HVR.Vixxy
             {
                 _builtInAddressesNullable.Destroy();
             }
+            if (_hasOscAddresses) OSCAcquisitionServer.SetAvatarAddresses(gameObject.GetEntityId(), null);
             // The store of the wearer outlives the avatar. An aggregator on an object which was never active is not told that it is destroyed.
             foreach (var aggregator in _aggregators) StopListening(aggregator);
             _aggregators.Clear();

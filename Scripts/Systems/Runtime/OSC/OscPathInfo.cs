@@ -36,5 +36,12 @@ namespace HVR.Basis.Comms.OSC
         internal static string Normalize(string path) => path.StartsWith(AvatarParametersPrefix, StringComparison.Ordinal)
             ? path.Substring(AvatarParametersPrefix.Length)
             : path;
+
+        /// The path of the messages which change that address: the opposite of Normalize. False if there is none that can be shown in OSCQuery.
+        internal static bool TryGetPathOf(string address, out string path)
+        {
+            path = address.StartsWith("/", StringComparison.Ordinal) ? address : AvatarParametersPrefix + address;
+            return Normalize(path) == address && !path.EndsWith("/", StringComparison.Ordinal) && !path.Contains("//");
+        }
     }
 }

@@ -91,6 +91,9 @@ namespace HVR.Basis.Comms
             return 0f;
         }
 
+        /// It stays the same for as long as this store exists. Null if nothing uses that address yet.
+        internal ListenerState FindState(int addressId) => _addressIdToListenerState.TryGetValue(addressId, out var listenerState) ? listenerState : null;
+
         internal class ListenerState
         {
             internal event AddressUpdated OnAddressUpdated;

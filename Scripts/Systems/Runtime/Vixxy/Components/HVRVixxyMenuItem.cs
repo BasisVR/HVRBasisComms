@@ -134,6 +134,19 @@ namespace HVR.Vixxy
             };
         }
 
+        /// A title which does not depend on the current choice. Null if there is none.
+        internal string ResolveTitleOfAllChoices(HVRVixxyControl controlOfThis)
+        {
+            var result = ResolveTitle();
+            if (titleSelection == HVRVixxyTitleSelection.UseChoicesOnly && controlOfThis.choices != null)
+            {
+                var titles = new List<string>();
+                foreach (var choice in controlOfThis.choices) if (!string.IsNullOrWhiteSpace(choice.title)) titles.Add(choice.title.Trim());
+                result = titles.Count > 0 ? string.Join(" / ", titles) : title;
+            }
+            return string.IsNullOrWhiteSpace(result) ? null : result.Trim();
+        }
+
         private string ResolveComplexTitle()
         {
             if (control == null) return title;

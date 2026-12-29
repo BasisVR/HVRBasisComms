@@ -87,6 +87,14 @@ namespace HVR.Vixxy
             orchestrator.UnregisterAggregator(this);
         }
 
+        /// False if the avatar itself gives the value of that input.
+        internal bool IsExternalInput(int index, out float min, out float max)
+        {
+            min = _ranges[index].min;
+            max = _ranges[index].max;
+            return _isInputLimited[index];
+        }
+
         /// The others receive the networked inputs limited to their range. The wearer has to limit them too, to get the same result.
         /// This includes the ones which are not synced by this, as something else may do it.
         private float LimitInput(int index, float value)
