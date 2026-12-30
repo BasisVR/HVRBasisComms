@@ -12,6 +12,7 @@ namespace HVR.Basis.Comms
     {
         private const string FileName = "VixxyAvatarCustomization.BAS";
         private const float FlushDebounceSeconds = 1f;
+        private const float RetrySeconds = 30f;
 
         private static Dictionary<string, float> _values;
         private static bool _dirty;
@@ -146,10 +147,22 @@ namespace HVR.Basis.Comms
                 {
                     root.entries.Add(new Entry { key = pair.Key, value = pair.Value.ToString(CultureInfo.InvariantCulture) });
                 }
-                File.WriteAllText(FilePath, JsonUtility.ToJson(root));
+                var path = FilePath;
+                var temporary = path + ".tmp";
+                File.WriteAllText(temporary, JsonUtility.ToJson(root));
+                if (File.Exists(path))
+                {
+                    File.Replace(temporary, path, null);
+                }
+                else
+                {
+                    File.Move(temporary, path);
+                }
             }
             catch (Exception e)
             {
+                _dirty = true;
+                _flushAtRealtime = Time.realtimeSinceStartup + RetrySeconds;
                 BasisDebug.LogWarning("Vixxy customization save failed: " + e.Message);
             }
         }

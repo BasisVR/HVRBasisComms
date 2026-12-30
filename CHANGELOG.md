@@ -1,6 +1,11 @@
 Changelog
 =====
 
+## 1.0.4 - 2026-12-31
+
+Fixes:
+- Saved Vixxy settings are written to a second file first, so that a crash while saving no longer damages them. A save that failed is tried again.
+
 ## 1.0.3 - 2026-12-30
 
 *Authored by Haï~*
