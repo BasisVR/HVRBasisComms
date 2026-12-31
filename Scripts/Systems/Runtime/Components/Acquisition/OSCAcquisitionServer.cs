@@ -1,6 +1,7 @@
 using Unity.Scripting.LifecycleManagement;
 using System;
 using System.Collections.Generic;
+using Basis.Scripts.Device_Management.EyeTracking;
 using Basis.BasisUI;
 using HVR.Basis.Comms.OSC;
 using HVR.Basis.Comms.OSC.Lyuma;
@@ -44,6 +45,38 @@ namespace HVR.Basis.Comms
         private float _lastNativeFaceTime = float.NegativeInfinity;
         private readonly BasisEyeLidPlausibility _eyeLids = new BasisEyeLidPlausibility();
         public static bool OscEyeLidsValid;
+        /// Eye tracking was reset: the lids have to prove again that they come from a real eye tracker.
+        public static void ForgetEyeLids()
+        {
+            if (_sceneInstance != null) _sceneInstance._eyeLids.Reset();
+            OscEyeLidsValid = false;
+        }
+        private readonly BasisTrackingGate<SimpleOSC.OSCMessage> _gate = new BasisTrackingGate<SimpleOSC.OSCMessage>();
+        /// What was tracked was thrown away: nothing is received until the values change again, see BasisTrackingGate.
+        /// The next native face data gives all its values once more, also those that will not change: the gate keeps them until then.
+        public static void ForgetTracking(bool eyes)
+        {
+            if (_sceneInstance == null) return;
+            _sceneInstance._gate.Reset(eyes);
+            _sceneInstance._nativeFace?.Reset();
+        }
+        private readonly BasisOscUnchugger _unchug = new BasisOscUnchugger();
+        private readonly List<SimpleOSC.OSCMessage> _unchugKept = new List<SimpleOSC.OSCMessage>();
+        private readonly Dictionary<int, SimpleOSC.OSCMessage> _unchugTemplates = new Dictionary<int, SimpleOSC.OSCMessage>();
+        private readonly List<byte[]> _blobBuffer = new List<byte[]>();
+        private readonly BasisStuckFaceDetector _stuckFace = new BasisStuckFaceDetector();
+        private bool _wasStuck;
+        private float _nextStuckNotice;
+        /// It may get stuck again and again: do not repeat it all the time.
+        private const float StuckNoticeSeconds = 300f;
+        /// True while a part of the face is smoothed. See BasisOscUnchugger.
+        public static bool OscChugging;
+        /// Set to false to receive the frames as they come.
+        public static bool UnchugEnabled = true;
+        private float _nextStatusAt;
+        private float _fps;
+        private readonly List<int> _blobSources = new List<int>();
+        private readonly List<System.Net.IPEndPoint> _blobSenders = new List<System.Net.IPEndPoint>();
         [NoAutoStaticsCleanup] private static readonly Predicate<SimpleOSC.OSCMessage> IsEyeLidParameter = m => InfoOf(m).IsEyeLid;
         private const float NativeFacePrioritySeconds = 1f;
         [NoAutoStaticsCleanup] private static readonly Predicate<SimpleOSC.OSCMessage> IsFaceTrackingParameter =
@@ -165,6 +198,8 @@ namespace HVR.Basis.Comms
             var messages = _client.DrainReceivedMessages();
             ExpandNativeFaceData(messages);
             FilterUnsupportedEyeLids(messages);
+            FilterFrozenTracking(messages);
+            Unchug(messages);
             BasisOscService.SubmitRawMessages(messages);
         }
 
@@ -187,6 +222,46 @@ namespace HVR.Basis.Comms
             }
         }
 
+        /// Eye and face tracking that only repeats itself does not reach the avatar.
+        private void FilterFrozenTracking(List<SimpleOSC.OSCMessage> messages)
+        {
+            if (_gate.IsOpen(true) && _gate.IsOpen(false)) return;
+
+            int count = messages.Count, kept = 0;
+            bool eyesOpened = false, faceOpened = false;
+            for (int i = 0; i < count; i++)
+            {
+                SimpleOSC.OSCMessage message = messages[i];
+                OscPathInfo info = InfoOf(message);
+                if (info.IsFaceTracking && message.TryGetFirstFloat(out float value))
+                {
+                    bool eyes = BasisTrackingLatch.IsEyeAddress(message.path);
+                    if (!_gate.IsOpen(eyes))
+                    {
+                        if (_gate.Receive(eyes, message.path, value, message))
+                        {
+                            if (eyes) eyesOpened = true;
+                            else faceOpened = true;
+                        }
+                        continue;
+                    }
+                }
+                messages[kept++] = message;
+            }
+            // First what was kept back, then what came after it.
+            if (eyesOpened || faceOpened)
+            {
+                _gateReleased.Clear();
+                if (eyesOpened) _gate.Release(true, _gateReleased);
+                if (faceOpened) _gate.Release(false, _gateReleased);
+                messages.RemoveRange(kept, count - kept);
+                messages.InsertRange(0, _gateReleased);
+                return;
+            }
+            messages.RemoveRange(kept, count - kept);
+        }
+        private readonly List<SimpleOSC.OSCMessage> _gateReleased = new List<SimpleOSC.OSCMessage>();
+
         private void FilterUnsupportedEyeLids(List<SimpleOSC.OSCMessage> messages)
         {
             bool hasLid = false;
@@ -196,20 +271,11 @@ namespace HVR.Basis.Comms
             {
                 SimpleOSC.OSCMessage message = messages[i];
                 OscPathInfo info = InfoOf(message);
-                if (!info.IsFaceTracking) continue;
-                if (!info.IsEyeLid)
-                {
-                    _eyeLids.FaceSample(now);
-                    continue;
-                }
+                if (!info.IsFaceTracking || !info.IsEyeLid) continue;
                 hasLid = true;
                 if (message.TryGetFirstFloat(out float lid))
                 {
                     _eyeLids.LidSample(now, info.IsLeftEyeLid, info.IsRightEyeLid, lid);
-                }
-                else
-                {
-                    _eyeLids.FaceSample(now);
                 }
             }
 
@@ -221,15 +287,98 @@ namespace HVR.Basis.Comms
             }
         }
 
+        /// Face tracking that a sender delivers too slowly (setting "Smooth face tracking") gets the frames between made here, see BasisOscUnchugger.
+        private void Unchug(List<SimpleOSC.OSCMessage> messages)
+        {
+            var unchug = _unchug;
+            _fps = _fps <= 0f ? 90f : Mathf.Lerp(_fps, 1f / Mathf.Max(Time.unscaledDeltaTime, 0.0005f), 0.02f);
+            unchug.ClientFramesPerSecond = _fps;
+            unchug.Mode = UnchugEnabled ? BasisFaceSmoothingModes.FromKey(BasisSettingsDefaults.FaceTrackingSmoothing.RawValue) : BasisFaceSmoothingMode.Never;
+            float now = Time.unscaledTime;
+            int count = messages.Count;
+
+            unchug.BeginDrain();
+            int blobs = _blobSources.Count;
+            for (int i = 0; i < blobs; i++) unchug.CountBlob(_blobSources[i], _blobBuffer[i]);
+            _blobSources.Clear();
+            for (int i = 0; i < count; i++)
+            {
+                if (TryGetUnchugKey(messages[i], out int key, out float value)) unchug.Count(key, value, BasisOscUnchugger.SourceIdOf(messages[i].sender));
+            }
+            OscChugging = unchug.Detect(now);
+            PublishStatus(now);
+
+            if (OscChugging)
+            {
+                _unchugKept.Clear();
+                for (int i = 0; i < count; i++)
+                {
+                    SimpleOSC.OSCMessage message = messages[i];
+                    if (TryGetUnchugKey(message, out int key, out float value))
+                    {
+                        unchug.Push(key, value);
+                        _unchugTemplates[key] = message;
+                    }
+                    else
+                    {
+                        _unchugKept.Add(message);
+                    }
+                }
+                messages.Clear();
+                messages.AddRange(_unchugKept);
+                unchug.Commit(now);
+            }
+            else
+            {
+                for (int i = 0; i < count; i++)
+                {
+                    if (TryGetUnchugKey(messages[i], out int key, out float value)) unchug.Pass(key, value, now);
+                }
+            }
+
+            int output = unchug.Advance(now);
+            for (int i = 0; i < output; i++)
+            {
+                if (!_unchugTemplates.TryGetValue(unchug.OutputKey(i), out SimpleOSC.OSCMessage template)) continue;
+                template.SetSingleFloat(unchug.OutputValue(i));
+                messages.Add(template);
+            }
+        }
+
+        /// Twice a second: tells the settings page what is arriving.
+        private void PublishStatus(float now)
+        {
+            if (now < _nextStatusAt) return;
+            _nextStatusAt = now + 0.5f;
+            BasisFaceTrackingInput.SenderCount = _unchug.ListSenders(BasisFaceTrackingInput.Senders);
+            BasisFaceTrackingInput.ReportThrottled(_unchug.SlowVrcftRate, _unchug.SlowVrcftChanges);
+        }
+
+        private bool TryGetUnchugKey(in SimpleOSC.OSCMessage message, out int key, out float value)
+        {
+            key = 0;
+            value = 0f;
+            if (message.path == null || !InfoOf(message).IsFaceTracking || !message.TryGetFirstFloat(out value)) return false;
+            key = _unchug.GetKey(message.path);
+            return true;
+        }
+
         private void ExpandNativeFaceData(List<SimpleOSC.OSCMessage> messages)
         {
             int count = messages.Count;
             byte[] latest = null;
+            int blobs = 0;
+            _blobBuffer.Clear();
+            _blobSenders.Clear();
             for (int i = 0; i < count; i++)
             {
                 if (BasisVrcftNativeFaceDecoder.TryGetBlob(messages[i], out byte[] blob))
                 {
                     latest = blob;
+                    blobs++;
+                    _blobBuffer.Add(blob);
+                    _blobSources.Add(BasisOscUnchugger.SourceIdOf(messages[i].sender));
+                    _blobSenders.Add(messages[i].sender);
                 }
             }
 
@@ -243,9 +392,44 @@ namespace HVR.Basis.Comms
             }
 
             _lastNativeFaceTime = Time.unscaledTime;
+            for (int i = 0; i < blobs; i++) _stuckFace.Receive(_blobBuffer[i], Time.unscaledTime);
+            if (_stuckFace.IsStuck != _wasStuck)
+            {
+                _wasStuck = _stuckFace.IsStuck;
+                if (_wasStuck && Time.unscaledTime >= _nextStuckNotice)
+                {
+                    _nextStuckNotice = Time.unscaledTime + StuckNoticeSeconds;
+                    BasisStuckFaceNotice.Show();
+                }
+            }
             messages.RemoveAll(IsFaceTrackingParameter);
             _nativeFace ??= new BasisVrcftNativeFaceDecoder(OsushiUtil.FaceTrackingParameterNames);
-            _nativeFace.Decode(latest, messages);
+            if (blobs > 1 && OscChugging)
+            {
+                // The source is chugging: keep every frame of the burst so that it can be replayed (the smoother decides what is shown).
+                for (int i = Math.Max(0, blobs - BasisOscUnchugger.MaxSamplesPerAddress); i < blobs; i++)
+                {
+                    DecodeBlob(_blobBuffer[i], _blobSenders[i], messages);
+                }
+            }
+            else
+            {
+                DecodeBlob(latest, _blobSenders[blobs - 1], messages);
+            }
+        }
+
+        /// The values made from a blob are sent by whoever sent the blob.
+        private void DecodeBlob(byte[] blob, System.Net.IPEndPoint sender, List<SimpleOSC.OSCMessage> messages)
+        {
+            int before = messages.Count;
+            _nativeFace.Decode(blob, messages);
+            int after = messages.Count;
+            for (int j = before; j < after; j++)
+            {
+                SimpleOSC.OSCMessage m = messages[j];
+                m.sender = sender;
+                messages[j] = m;
+            }
         }
 
         private void OnDisable()
@@ -297,6 +481,7 @@ namespace HVR.Basis.Comms
         public void SendWakeUpMessage(string wakeUp)
         {
             _lastWakeUp = wakeUp;
+            _nativeFace?.Reset(); // A new avatar has not seen any value yet.
 
             if (_client == null) return;
 
