@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using Basis.Scripts.BasisSdk;
+using Basis.Scripts.LayeredControl;
 using HVR.Basis.Comms.HVRUtility;
 using UnityEngine;
 
@@ -34,8 +35,11 @@ namespace HVR.Basis.Comms
         private ComputedActuator[] _computedActuators;
         private ComputedActuator[][] _addressBaseIndexToActuators;
         private Dictionary<int, (float, float)> _addressToStreamedLowerUpper;
+        private TrackedBlendshape[] _blendshapes;
+        private Dictionary<(SkinnedMeshRenderer, string), TrackedBlendshape> _blendshapeOf;
         private AddressOverride[] _defaultOverrides = Array.Empty<AddressOverride>();
         private FaceTrackingActivityRelay _activityRelay;
+        private bool _hasTakenFace; // Tracking was active and switched on, at least once.
         private bool _isWearer;
         private bool _trackingActive;
         public bool IsTrackingActive => _trackingActive;
@@ -65,7 +69,11 @@ namespace HVR.Basis.Comms
             ApplyAddressValue(address, inRange);
         }
 
-        private static void Actuate(ComputedActuator actuator, float inRange)
+        /// Blendshapes that are shared with something else only move when BasisLayeredControl applies its layers. True if this has to happen
+        /// again in this frame, as the values of the other avatars arrive after the layers were applied.
+        internal static bool HasLayersToApply;
+
+        private void Actuate(ComputedActuator actuator, float inRange)
         {
             var intermediate01 = Mathf.InverseLerp(actuator.InStart, actuator.InEnd, inRange);
             if (actuator.UseCurve)
@@ -76,22 +84,10 @@ namespace HVR.Basis.Comms
             var output01 = Mathf.Clamp01(outputWild);
             var output0100 = output01 * BlendshapeAtFullStrength;
 
-            foreach (var target in actuator.Targets)
+            var isShown = enabled;
+            foreach (var blendshape in actuator.Blendshapes)
             {
-                var renderer = target.Renderer;
-                if (null == renderer)
-                {
-                    continue;
-                }
-                var lastWeights = target.LastWeights;
-                foreach (var blendshapeIndex in target.BlendshapeIndices)
-                {
-                    if (lastWeights[blendshapeIndex] != output0100)
-                    {
-                        renderer.SetBlendShapeWeight(blendshapeIndex, output0100);
-                        lastWeights[blendshapeIndex] = output0100;
-                    }
-                }
+                if (blendshape.SetWeight(output0100, isShown)) HasLayersToApply = true;
             }
         }
 
@@ -159,6 +155,7 @@ namespace HVR.Basis.Comms
             var debugAddressList = new List<string>();
             var scratchTargets = new List<ComputedActuatorTarget>();
             var scratchIndices = new List<int>();
+            var blendshapes = new Dictionary<(SkinnedMeshRenderer, int), TrackedBlendshape>();
             for (var i = 0; i < allDefinitions.Length; i++)
             {
                 var definition = allDefinitions[i];
@@ -186,7 +183,7 @@ namespace HVR.Basis.Comms
                     OutEnd = definition.outEnd,
                     UseCurve = definition.useCurve,
                     Curve = definition.curve,
-                    Targets = actuatorTargets,
+                    Blendshapes = BlendshapesOf(actuatorTargets, blendshapes),
                     RequestedFeature = new RequestedFeature
                     {
                         identifier = definition.address,
@@ -223,51 +220,10 @@ namespace HVR.Basis.Comms
                 _addressBaseIndexToActuators[addressIndex][actuatorWriteIndexPerAddressIndex[addressIndex]++] = computedActuator;
             }
 
-            var lastWeightsByRenderer = new Dictionary<SkinnedMeshRenderer, float[]>();
-            var writableTargets = new List<ComputedActuatorTarget>();
-            foreach (var computedActuator in _computedActuators)
-            {
-                writableTargets.Clear();
-                foreach (var target in computedActuator.Targets)
-                {
-                    if (target.Renderer == null)
-                    {
-                        continue;
-                    }
-                    if (!lastWeightsByRenderer.TryGetValue(target.Renderer, out var lastWeights))
-                    {
-                        var mesh = target.Renderer.sharedMesh;
-                        lastWeights = new float[mesh != null ? mesh.blendShapeCount : 0];
-                        for (var i = 0; i < lastWeights.Length; i++)
-                        {
-                            lastWeights[i] = float.NaN;
-                        }
-                        lastWeightsByRenderer.Add(target.Renderer, lastWeights);
-                    }
-
-                    var withinMesh = true;
-                    foreach (var blendshapeIndex in target.BlendshapeIndices)
-                    {
-                        if (blendshapeIndex >= lastWeights.Length)
-                        {
-                            withinMesh = false;
-                            break;
-                        }
-                    }
-                    if (!withinMesh)
-                    {
-                        continue;
-                    }
-
-                    target.LastWeights = lastWeights;
-                    writableTargets.Add(target);
-                }
-
-                if (writableTargets.Count != computedActuator.Targets.Length)
-                {
-                    computedActuator.Targets = writableTargets.Count == 0 ? Array.Empty<ComputedActuatorTarget>() : writableTargets.ToArray();
-                }
-            }
+            ReleaseBlendshapes();
+            _blendshapes = blendshapes.Values.ToArray();
+            _blendshapeOf = _blendshapes.ToDictionary(blendshape => (blendshape.Renderer, blendshape.Name));
+            if (_trackingActive) TakeFace();
 
             List<AddressOverride> defaultOverrides = null;
             foreach (var file in definitionFiles)
@@ -292,6 +248,68 @@ namespace HVR.Basis.Comms
             var addressesToListenTo = new int[_addessIdToBaseIndex.Count];
             _addessIdToBaseIndex.Keys.CopyTo(addressesToListenTo, 0);
             comms.VariableStore.RegisterAddresses(addressesToListenTo, OnAddressUpdated);
+        }
+
+        /// Definitions that move the same blendshape of the same renderer share it.
+        private static TrackedBlendshape[] BlendshapesOf(ComputedActuatorTarget[] targets, Dictionary<(SkinnedMeshRenderer, int), TrackedBlendshape> known)
+        {
+            var result = new List<TrackedBlendshape>();
+            foreach (var target in targets)
+            {
+                foreach (var index in target.BlendshapeIndices)
+                {
+                    var key = (target.Renderer, index);
+                    if (!known.TryGetValue(key, out var blendshape))
+                    {
+                        blendshape = new TrackedBlendshape(target.Renderer, target.Renderer.sharedMesh.GetBlendShapeName(index), index);
+                        known.Add(key, blendshape);
+                    }
+                    result.Add(blendshape);
+                }
+            }
+            return result.ToArray();
+        }
+
+        private void TakeFace()
+        {
+            if (enabled) _hasTakenFace = true;
+            FindSharedBlendshapes();
+        }
+
+        /// Called when controls of an avatar added layers to its BasisLayeredControl.
+        internal static void OnLayersRegistered(BasisLayeredControl layered)
+        {
+            foreach (var actuation in layered.GetComponentsInChildren<BlendshapeActuation>(true))
+            {
+                if (actuation._trackingActive) actuation.FindSharedBlendshapes();
+            }
+        }
+
+        /// Finds the blendshapes that controls use too. This is done when tracking starts, and when a control is added after that.
+        private void FindSharedBlendshapes()
+        {
+            if (_blendshapes == null || avatar == null || !avatar.TryGetComponent<BasisLayeredControl>(out var layered)) return;
+            FindSharedBlendshapes(layered, layered.properties);
+            FindSharedBlendshapes(layered, layered.RuntimeProperties);
+        }
+
+        private void FindSharedBlendshapes(BasisLayeredControl layered, List<ControlledProperty> properties)
+        {
+            foreach (var property in properties)
+            {
+                if (property?.accessor == null || property.accessor.Count != 1 || property.target is not SkinnedMeshRenderer smr || smr == null) continue;
+                var accessor = property.accessor[0];
+                if (accessor == null || accessor.type != ControlledAccessorType.BlendShape || !_blendshapeOf.TryGetValue((smr, accessor.name), out var blendshape)) continue;
+                blendshape.Share(layered, property, enabled, this);
+                HasLayersToApply = true;
+            }
+        }
+
+        private void ReleaseBlendshapes()
+        {
+            if (_blendshapes == null) return;
+            foreach (var blendshape in _blendshapes) blendshape.Release();
+            HasLayersToApply = true;
         }
 
         private static readonly ConditionalWeakTable<Mesh, Dictionary<string, int>> MeshBlendshapeIndices = new();
@@ -350,16 +368,30 @@ namespace HVR.Basis.Comms
             }
         }
 
+        private void OnEnable()
+        {
+            if (!_trackingActive || _blendshapes == null) return;
+            _hasTakenFace = true;
+            foreach (var blendshape in _blendshapes)
+            {
+                if (blendshape.Show()) HasLayersToApply = true;
+            }
+        }
+
         private void OnDisable()
         {
-            if (_computedActuators != null)
+            // An avatar keeps the weights it was made with until tracking moves it.
+            if (_blendshapes == null || !_hasTakenFace) return;
+            foreach (var blendshape in _blendshapes)
             {
-                ResetAllBlendshapesToZero();
+                if (blendshape.Hide()) HasLayersToApply = true;
             }
         }
 
         private void OnDestroy()
         {
+            ReleaseBlendshapes();
+
             if (avatar != null)
             {
                 avatar.OnAvatarReady -= OnHVRAvatarReady;
@@ -392,6 +424,7 @@ namespace HVR.Basis.Comms
             _trackingActive = isTrackingActive;
             if (_trackingActive)
             {
+                TakeFace();
                 if (_isWearer)
                 {
                     ApplyDefaultOverrides(); // 2026: This might not be necessary as the function called below will re-submit new values for the addresses, which will be carried by OnAddressUpdated. Still to be checked.
@@ -400,7 +433,7 @@ namespace HVR.Basis.Comms
                 return;
             }
 
-            ResetAllBlendshapesToZero(); // 2026: This might not be necessary as the function called below will re-submit new values for the addresses, which will be carried by OnAddressUpdated. Still to be checked.
+            StopBlendshapes(); // 2026: This might not be necessary as the function called below will re-submit new values for the addresses, which will be carried by OnAddressUpdated. Still to be checked.
             _latestAbsoluteByAddress.Clear();
             if (_isWearer)
             {
@@ -496,34 +529,13 @@ namespace HVR.Basis.Comms
             SubmitDefaultOverridesToNetwork();
         }
 
-        private void ResetAllBlendshapesToZero()
+        private void StopBlendshapes()
         {
-            if (_computedActuators == null)
+            if (_blendshapes == null) return;
+            foreach (var blendshape in _blendshapes)
             {
-                return;
-            }
-
-            foreach (var computedActuator in _computedActuators)
-            {
-                foreach (var target in computedActuator.Targets)
-                {
-                    if (null != target.Renderer && null != target.Renderer.sharedMesh)
-                    {
-                        var blendshapeCount = target.Renderer.sharedMesh.blendShapeCount;
-                        var lastWeights = target.LastWeights;
-                        foreach (var blendshapeIndex in target.BlendshapeIndices)
-                        {
-                            if (blendshapeIndex < blendshapeCount)
-                            {
-                                target.Renderer.SetBlendShapeWeight(blendshapeIndex, 0);
-                                if (lastWeights != null && blendshapeIndex < lastWeights.Length)
-                                {
-                                    lastWeights[blendshapeIndex] = 0f;
-                                }
-                            }
-                        }
-                    }
-                }
+                blendshape.Forget();
+                if (_hasTakenFace && blendshape.Hide()) HasLayersToApply = true;
             }
         }
 
@@ -586,7 +598,7 @@ namespace HVR.Basis.Comms
             public float OutEnd;
             public bool UseCurve;
             public AnimationCurve Curve;
-            public ComputedActuatorTarget[] Targets;
+            public TrackedBlendshape[] Blendshapes;
             public RequestedFeature RequestedFeature;
         }
 
@@ -594,7 +606,6 @@ namespace HVR.Basis.Comms
         {
             public SkinnedMeshRenderer Renderer;
             public int[] BlendshapeIndices;
-            internal float[] LastWeights;
         }
 
         private class RequestedFeature

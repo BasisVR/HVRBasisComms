@@ -16,10 +16,16 @@ New additions:
 
 Modifications in existing HVR.Basis systems:
 - Eye tracking and face tracking no longer turn off when nothing is received for a moment. They stay on until they are reset, or until switching between Desktop and VR.
+- Face tracking and Vixxy controls can now change the same blendshape.
+  - Face tracking has priority over the controls. A control with an opacity below 1 is blended over face tracking.
+  - The controls show again when face tracking stops.
+- Switching off face tracking before it was ever active no longer resets the blendshapes that the avatar was made with.
 
 Fixes:
 - Fix closing the eyes was turning off eye tracking and face tracking.
 - Fix eye tracking was staying on after taking off the headset, when the face tracking software keeps sending the last gaze.
+- Fix the face was still moving after face tracking was switched off in the settings.
+- Fix a blink that was halfway could stay on the face when face tracking started again.
 
 ## 1.0.4 - 2026-12-31
 

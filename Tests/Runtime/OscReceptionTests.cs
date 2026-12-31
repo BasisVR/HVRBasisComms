@@ -236,10 +236,10 @@ namespace HVR.Basis.Comms.Tests
 
         private static string[] Paths(IEnumerable<SimpleOSC.OSCMessage> messages) => messages.Select(m => m.path).ToArray();
 
-        private static SimpleOSC.OSCMessage[] EyeLidsAndOthers() => new[]
+        private static SimpleOSC.OSCMessage[] EyeLidsAndOthers(float lid = 0.8f) => new[]
         {
-            Message("/a", 1f), Message(FaceTracking + "EyeLidLeft", 0.8f), Message(FaceTracking + "EyeLid", 0.8f), Message(FaceTracking + "JawOpen", 0.5f), Message(Chat, "text"),
-            Message(FaceTracking + "EyeLidRight", 0.8f), Message(FaceTracking + "EyeLidRights", 0.8f), Message("/avatar/parameters/EyeLidLeft", 0.8f), Message("/b", 1, "x"),
+            Message("/a", 1f), Message(FaceTracking + "EyeLidLeft", lid), Message(FaceTracking + "EyeLid", lid), Message(FaceTracking + "JawOpen", 0.5f), Message(Chat, "text"),
+            Message(FaceTracking + "EyeLidRight", lid), Message(FaceTracking + "EyeLidRights", 0.8f), Message("/avatar/parameters/EyeLidLeft", 0.8f), Message("/b", 1, "x"),
         };
 
         private static void SetValid(OSCAcquisitionServer server, bool valid)
@@ -254,7 +254,8 @@ namespace HVR.Basis.Comms.Tests
         {
             var server = Server();
             SetValid(server, real);
-            var messages = EyeLidsAndOthers();
+            // Lids that are not real stay closed. Open ones become real after a few seconds, or in a single frame if it takes that long.
+            var messages = EyeLidsAndOthers(real ? 0.8f : 0f);
             if (socket) messages = OverUdp(bundle, messages);
             var expected = Paths(messages).Where(p => real || !new[] { "EyeLid", "EyeLidLeft", "EyeLidRight" }.Contains(p.Replace(FaceTracking, ""))).ToArray();
             Assert.AreEqual(real ? 9 : 6, expected.Length);

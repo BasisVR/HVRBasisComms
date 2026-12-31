@@ -119,12 +119,13 @@ namespace HVR.Basis.Comms
             }
         }
 
-        /// Applies the BasisLayeredControl layers that changed (including the ones the orchestrators just set).
+        /// Applies the BasisLayeredControl layers that changed (including the ones the orchestrators and face tracking just set).
         /// Must run after SimulateOrchestrators.
         public static void SimulateLayeredControls()
         {
             using (LayeredControlMarker.Auto())
             {
+                BlendshapeActuation.HasLayersToApply = false;
                 BasisLayeredControl.SimulateAll();
             }
         }
@@ -174,8 +175,9 @@ namespace HVR.Basis.Comms
 
         /// <summary>
         /// Advances the remote variable interpolation tapes and runs wearer variable sends.
-        /// Produces no avatar-visible write this frame (it only Submits values that dirty Vixxy for
-        /// the next tick), so it can be pumped in front of any later barrier in the frame.
+        /// Vixxy uses the submitted values at the next tick. The only avatar-visible write this frame is the
+        /// blendshapes of the faces that received new values, so it can be pumped in front of any later
+        /// barrier in the frame which does not read blendshapes.
         /// </summary>
         public static void SimulateVariableNetworking()
         {
@@ -192,6 +194,9 @@ namespace HVR.Basis.Comms
                     }
                 }
             }
+
+            // Otherwise, the faces of the other avatars would be one frame late.
+            if (BlendshapeActuation.HasLayersToApply) SimulateLayeredControls();
         }
 
         /// <summary>

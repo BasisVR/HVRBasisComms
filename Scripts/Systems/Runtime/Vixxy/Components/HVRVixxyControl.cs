@@ -917,6 +917,7 @@ namespace HVR.Vixxy
             var normalPriority = orchestrator.GetControlPriority(this, false);
             int PriorityOf(bool isFullyOpaque) => isFullyOpaque ? normalPriority : highPriority;
 
+            var hasBlendshapes = false;
             foreach (var activation in activations)
             {
                 if (!activation.IsApplicable) continue;
@@ -943,8 +944,12 @@ namespace HVR.Vixxy
                     {
                         property.Layers.Add(_layered.Register(component, PathOf(property, component), priority, null, this));
                     }
+                    hasBlendshapes |= property.KindMarker == HVRKindMarker.BlendShape;
                 }
             }
+
+            // Face tracking only uses layers for the blendshapes that it shares with controls.
+            if (hasBlendshapes) BlendshapeActuation.OnLayersRegistered(_layered);
         }
 
         private static ControlledAccessor[] PathOf(HVRVixxyPropertyBase property, Component component)
